@@ -1,0 +1,454 @@
+-- Brain: drives zombies by the phase. A slice of the loaded zombies is checked every tick (round robin),
+-- sized to the population and capped by a time budget, so a thousand zombies cost about as much per tick
+-- as a hundred (each is just visited less often).
+-- Runs only for zombies this Lua state decides for (Zombies.isOwnedHere: SP, or the MP owner client).
+--
+--   DAWN   each zombie, when the transition reaches its jitter (0..1), goes to a nest and sleeps
+--   DAY    any zombie still awake (new, woken, came from elsewhere) goes to a nest and sleeps
+--   DUSK   each sleeping zombie, at its jitter, wakes up; inside a building it goes out to the street
+--   NIGHT  everyone still asleep wakes; zombies indoors go out; then they roam like vanilla zombies
+--
+-- "Goes" = walks if a player can see it; nobody can see it (H.hidden: far away, or not too close and not
+-- in view) = it is moved there instantly (sandbox InstantWhenUnseen, default on). Test 11: the streets
+-- filled with zombies walking in view of the player (waiting zombies woken when they came into sight,
+-- zombies still walking home after a fast-forwarded dawn, 4 walks a second were not enough). Now nothing
+-- walks unless someone sees it, and a zombie already asleep is never woken just because it is seen.
+-- Fast-forward (H.fastForward, SP game speed 2+): every move is instant, seen or not (test 15: at speed 4 the
+-- zombies walking in view needed game hours; dawn walkers were still out at noon).
+--
+-- Zombie states (Zombies.data(z).state):
+--   awake    not handled yet / woken             homing   walking to a nest
+--   sleep    asleep (useless)                    leaving  walking out to the street
+--   roam     released for the night, vanilla behaviour
+--
+-- Stage 2 (Wake.lua): a woken zombie (noise, attacked, player close) stays awake for Zombies.WOKEN_MS
+-- and as long as it chases someone, then goes back to a nest like any other.
+
+require "Hivelight/Core"
+require "Hivelight/Config"
+require "Hivelight/Bus"
+require "Hivelight/Phase"
+require "Hivelight/State"
+require "Hivelight/Zombies"
+require "Hivelight/Nests"
+local H = Hivelight
+local Config, Bus, Phase, State, Zombies = H.Config, H.Bus, H.Phase, H.State, H.Zombies
+
+local Brain = {
+    SLICE_MIN = 40,             -- zombies checked per tick, at least ...
+    SLICE_ROUND_TICKS = 20,     -- ... and enough to visit every zombie within this many ticks
+    BUDGET_MS = 2,              -- but stop for this tick after this much real time
+    STARTS_MIN = 4,             -- new walks (pathfinding) per second, at least ...
+    STARTS_MAX = 12,            -- ... growing with the population up to this
+    PLACES_PER_TICK = 10,       -- instant moves per tick
+    RECHECK_MS = 60000,         -- zombies asleep outdoors look for a better place this often
+    PLACE_GRACE_MS = 20000,     -- in the first seconds of an SP game anything may be placed (screen fading in)
+    PLACE_RETRY_MS = 3000,      -- no free room near it yet: try again this often ...
+    PLACE_RETRY_SLOW_MS = 15000,-- ... and after PLACE_FAST_TRIES this often (it sleeps where it stands meanwhile)
+    PLACE_FAST_TRIES = 20,
+    startedAt = nil,            -- first unpaused tick
+    cursor = 0,
+    paused = false,             -- debug menu / self-tests
+    startsThisSecond = 0,
+    secondStart = 0,
+    placesThisTick = 0,
+    population = 0,
+    stats = {},                 -- decisions since the last summary, for the log
+    phaseStats = {},            -- decisions since the phase began, for the chapter line
+}
+H.Brain = Brain
+
+function Brain.isManaged(zombie)
+    if not zombie or zombie:isDead() then return false end
+    if zombie:isReanimatedPlayer() then return false end   -- dead players stay vanilla
+    return Bus.allow("ZombieFilter", zombie)
+end
+
+local function count(key)
+    Brain.stats[key] = (Brain.stats[key] or 0) + 1
+    Brain.phaseStats[key] = (Brain.phaseStats[key] or 0) + 1
+end
+Brain.count = count
+
+-- Count a waiting condition once per zombie (not on every visit: test 12 showed "10318" for a few
+-- dozen zombies), again only when the condition changes.
+local function countOnce(d, key)
+    if d.counted == key then return end
+    d.counted = key
+    count(key)
+end
+
+-- Rate limit for anything that starts pathfinding.
+local function canStart()
+    local now = getTimestampMs()
+    if now - Brain.secondStart >= 1000 then
+        Brain.secondStart, Brain.startsThisSecond = now, 0
+    end
+    local limit = math.max(Brain.STARTS_MIN, math.min(Brain.STARTS_MAX, math.ceil(Brain.population / 40)))
+    if Brain.startsThisSecond >= limit then
+        if Brain.startsThisSecond == limit then
+            count("seconds at the walk rate limit")
+            Brain.startsThisSecond = Brain.startsThisSecond + 1   -- count each second once
+        end
+        return false
+    end
+    Brain.startsThisSecond = Brain.startsThisSecond + 1
+    return true
+end
+
+-- also stops when the tick's time budget is spent: one move can take a few ms (searching rooms in a dozen
+-- buildings), test 16 had ticks of 10-19 ms with 10 moves allowed per tick
+local function canPlace()
+    if Brain.placesThisTick >= Brain.PLACES_PER_TICK then return false end
+    if Brain.tickStart and getTimestampMs() - Brain.tickStart >= Brain.BUDGET_MS then return false end
+    Brain.placesThisTick = Brain.placesThisTick + 1
+    return true
+end
+
+local indoors = Zombies.isIndoors
+
+local function inGrace(now)
+    return not isClient() and Brain.startedAt ~= nil and now - Brain.startedAt < Brain.PLACE_GRACE_MS
+end
+
+-- May this zombie be moved instantly now?
+local function instantAllowed(d, now)
+    if Config.get("InstantWhenUnseen") then return true end
+    -- old behaviour (option off): only zombies seen for the first time in daytime, StartInNests
+    return Config.get("StartInNests") and d.state == "awake" and not d.placeDone and not d.woken
+end
+
+-- A sitting zombie is stood up before an instant move: moved as it was, it sat in the middle of a room
+-- floor or on the road at night (test 13: 140 moves of sitting zombies). true = wait (standing up),
+-- false = go on (it stands, or it would not get up: then it is moved as it is).
+local function standUpFirst(zombie, d, now)
+    if not Zombies.isSitting(zombie) then
+        d.standUntil = nil
+        return false
+    end
+    if not d.standUntil then
+        zombie:setUseless(false)
+        zombie:setTurnAlertedValues(math.floor(zombie:getX()) + 1, math.floor(zombie:getY()))
+        d.standUntil = now + Zombies.GETUP_MS
+        countOnce(d, "sitting: standing up before it is moved")
+        return true
+    end
+    if now < d.standUntil then return true end
+    d.standUntil = nil
+    count("sitting: did not stand up, moved sitting")
+    return false
+end
+
+-- Daytime, outdoors, nobody sees it: into a nest now. No free room: it sleeps where it stands and is
+-- tried again later (test 11: woken when they came into sight, 18 of them walked at the player).
+-- true = handled (placed, waiting or retry not due).
+local function placeOrWait(zombie, d, now, why)
+    if d.placeRetryAt and now < d.placeRetryAt then return true end
+    if standUpFirst(zombie, d, now) then return true end
+    if not canPlace() then return true end
+    local grace = inGrace(now)
+    local ok = grace and function() return true end or H.unwatched
+    local t0 = getTimestampMs()
+    local done, reason = Zombies.placeInNest(zombie, grace and "game start" or why, ok)
+    local spent = getTimestampMs() - t0
+    if spent >= 5 then
+        count("slow moves (5 ms or more)")
+        H.debug("perf", string.format("slow move into a nest: %d ms, %s%s | ", spent, done and "placed" or "no room: ",
+            done and "" or tostring(reason)) .. H.describe(zombie))
+    end
+    d.counted = nil
+    if done then
+        d.placeDone = true
+        count(grace and "placed in a nest at game start" or ("placed in a nest: " .. why))
+        if d.placeTries then count("placed after waiting for a room") end
+        d.placeTries, d.placeRetryAt = nil, nil
+        return true
+    end
+    d.placeTries = (d.placeTries or 0) + 1
+    d.placeRetryAt = now + (d.placeTries < Brain.PLACE_FAST_TRIES and Brain.PLACE_RETRY_MS or Brain.PLACE_RETRY_SLOW_MS)
+    if not zombie:isUseless() then
+        -- asleep while it waits: awake, it heard the player running and set off towards the noise
+        zombie:setUseless(true)
+        local pfb = zombie:getPathFindBehavior2()
+        if pfb then pfb:cancel() end
+        d.adopted = true    -- not a zombie "loaded asleep" for think()
+    end
+    if d.placeTries == 1 or d.placeTries % 10 == 0 then
+        count("no free room yet, asleep where it stands")
+        H.debug("place", H.zid(zombie) .. " no room to move into (try " .. d.placeTries .. "): " .. tostring(reason)
+            .. ", asleep where it stands | " .. H.describe(zombie))
+    end
+    return true
+end
+
+-- Asleep outdoors (at a wall, gave up, waiting for a room): a better place now? Unseen: moved into a
+-- room. In sight: it stays asleep (waking it in front of the player is worse), or, after RECHECK_MS,
+-- walks to an open building if one is near.
+local function recheck(zombie, d, phase, now)
+    if indoors(zombie) or zombie:getTarget() or d.providedNest then return end
+    if instantAllowed(d, now) and H.unwatched(zombie:getCurrentSquare()) then
+        placeOrWait(zombie, d, now, "asleep outdoors, " .. H.unwatchedWhy(zombie:getCurrentSquare()))
+        return
+    end
+    if not d.sleepReason then return end
+    if now - (d.sleptAt or 0) < Brain.RECHECK_MS * (1 + d.jitter) then return end
+    if not canStart() then return end
+    d.sleptAt = now     -- next check in RECHECK_MS again
+    local plan = H.Nests.planFor(zombie:getX(), zombie:getY(), nil, zombie:getZ(), true)
+    if not plan then
+        count("rechecked, still no open building")
+        return
+    end
+    count("woken for a better nest")
+    H.debug("brain", "phase " .. phase .. ": asleep outdoors (" .. tostring(d.sleepReason) .. "), open building found | " .. H.describe(zombie))
+    Zombies.walkPlan(zombie, plan, "phase " .. phase .. ", better nest")
+end
+
+local function toNest(zombie, d, phase, now)
+    if d.state == "homing" then return end
+    if d.state == "sleep" then
+        recheck(zombie, d, phase, now)
+        return
+    end
+    if d.wokenUntil then
+        -- fast-forward: WOKEN_MS is real time, at speed 4 that is an hour of game time on the street (test 18)
+        if (now < d.wokenUntil and not H.fastForward()) or zombie:getTarget() then
+            countOnce(d, "awake: woken by " .. tostring(d.woken))
+            return
+        end
+        d.woken, d.wokenUntil = nil, nil
+    end
+    -- dawn: zombies a player can see set off at once (they walk, and need the whole transition: test 13,
+    -- fast-forwarded dawn, 82 still walking home in view in daytime); unseen ones at their jitter
+    if phase == Phase.DAWN and Phase.progress(Phase.DAWN) < d.jitter and H.unwatched(zombie:getCurrentSquare()) then return end
+    if zombie:getTarget() then
+        countOnce(d, "busy chasing")
+        return
+    end
+    if Zombies.isBusy(zombie) then
+        -- thumping a door, climbing, lunging: put to sleep now it went on doing it "asleep" (test 12)
+        countOnce(d, "busy (" .. tostring(zombie:getCurrentStateName()) .. "), later")
+        return
+    end
+    if not Bus.allow("SleepVeto", zombie) then
+        count("sleep vetoed")
+        return
+    end
+    if indoors(zombie) then
+        if Zombies.isSitting(zombie) then
+            Zombies.sleep(zombie, "sitting: resting in place, indoors")
+        else
+            Zombies.sleep(zombie, "arrived: already inside")
+        end
+        count("asleep where it was, indoors")
+        return
+    end
+    -- outdoors
+    if instantAllowed(d, now) and (inGrace(now) or H.unwatched(zombie:getCurrentSquare())) then
+        local how = H.unwatchedWhy(zombie:getCurrentSquare())
+        placeOrWait(zombie, d, now, d.state == "roam" and ("back from the night, " .. how) or how)
+        return
+    end
+    if zombie:isUseless() then
+        -- asleep (waiting for a room, or loaded asleep) and in sight: never wake it in front of the player
+        countOnce(d, "asleep outdoors in sight, waits until unseen")
+        return
+    end
+    d.placeDone = true      -- seen awake: it walks, and StartInNests no longer applies to it
+    if not canStart() then return end
+    count("walking to a nest (in sight)")
+    H.debug("brain", "phase " .. phase .. ": to nest on foot, a player can see it (was " .. tostring(d.state) .. ") | " .. H.describe(zombie))
+    Zombies.apply(zombie, "nest", "phase " .. phase)
+end
+
+local function toStreet(zombie, d, phase, now)
+    if d.state == "roam" or d.state == "leaving" then return end
+    if d.state == "sleep" or d.state == "homing" then
+        if phase == Phase.DUSK and Phase.progress(Phase.DUSK) < d.jitter then return end
+    end
+    local inside = indoors(zombie)
+    if inside and Config.get("InstantWhenUnseen") and H.unwatched(zombie:getCurrentSquare()) then
+        if standUpFirst(zombie, d, now) or not canPlace() then return end
+        local how = H.unwatchedWhy(zombie:getCurrentSquare())
+        Zombies.wake(zombie, "phase " .. phase)
+        local done, reason = Zombies.placeOutside(zombie, "phase " .. phase .. ", " .. how, H.unwatched)
+        if done then
+            count("moved out to the street, " .. how)
+            return
+        end
+        count("no unseen street tile, walking out")
+        H.debug("place", H.zid(zombie) .. " cannot move out: " .. tostring(reason) .. " | " .. H.describe(zombie))
+    end
+    if inside and not canStart() then return end
+    if d.state == "sleep" or d.state == "homing" then
+        count("woken by phase")
+        Zombies.wake(zombie, "phase " .. phase)
+    end
+    if inside then
+        count("walking out (in sight)")
+        H.debug("brain", "phase " .. phase .. ": leaving the building on foot | " .. H.describe(zombie))
+        Zombies.apply(zombie, "leave", "phase " .. phase)
+    else
+        count("released outdoors")
+        Zombies.release(zombie, "phase " .. phase .. ", outdoors")
+    end
+end
+
+function Brain.think(zombie, phase)
+    local d = Zombies.data(zombie)
+    local now = getTimestampMs()
+    -- Asleep but we have no record: the flag is saved with the zombie and synced in MP, our data is not
+    -- (loaded save, chunk reload, MP owner change), and the game reuses zombie objects without clearing
+    -- it (new zombies at the edge of the loaded area arrive "asleep"). Indoors it keeps sleeping;
+    -- outdoors it is handled like an awake zombie, so it goes looking for shelter.
+    if zombie:isUseless() and not d.adopted and d.state ~= "sleep" and d.state ~= "homing" then
+        d.adopted = true
+        if indoors(zombie) then
+            d.state, d.sleepReason, d.sleptAt = "sleep", "adopted: asleep indoors when loaded", now
+            count("adopted asleep indoors")
+        else
+            count("adopted asleep outdoors")
+        end
+        H.trace("brain", "adopting a zombie loaded asleep " .. (indoors(zombie) and "indoors" or "outdoors") .. " | " .. H.describe(zombie))
+    end
+    -- Asleep, but the game still lets a useless zombie hear: test 14 had sleepers walking to sounds and
+    -- thumping windows and doors ("state sleep, useless=true, ThumpState, path=sound"). Waking up is ours
+    -- to decide (Wake.lua): stop it where it is.
+    -- By state only: the path goal flags stay set after pfb:cancel() (test 15: 0.5.4 checked them, "stopped"
+    -- the same idle or sitting zombie ~2000 times, 655 000 log lines, 117 MB).
+    if d.state == "sleep" and zombie:isUseless() then
+        local st = tostring(zombie:getCurrentStateName())
+        if string.find(st, "Thump") or string.find(st, "WalkToward") or string.find(st, "PathFind") then
+            d.movedAsleep = (d.movedAsleep or 0) + 1
+            count("asleep but moving (the game made it hear something), stopped")
+            if d.movedAsleep == 1 or d.movedAsleep % 20 == 0 then
+                H.debug("brain", "asleep but moving (" .. st .. ", time " .. d.movedAsleep .. "), stopped | " .. H.describe(zombie))
+            end
+            Zombies.stopMoving(zombie)
+        end
+    end
+    if phase == Phase.DAY or phase == Phase.DAWN then
+        toNest(zombie, d, phase, now)
+    else
+        toStreet(zombie, d, phase, now)
+    end
+end
+
+-- Sandbox "Enable day/night cycle" turned off: wake the sleepers we meet, so they act vanilla again.
+-- The sleep flag (useless) is saved with the zombie, so without this they would keep sleeping in old
+-- saves. Same rule as adopting sleepers from a save: any useless zombie no other mod filtered out.
+local function releaseSlice(list, n)
+    local slice = math.min(n, math.max(Brain.SLICE_MIN, math.ceil(n / Brain.SLICE_ROUND_TICKS)))
+    for _ = 1, slice do
+        if Brain.cursor >= n then Brain.cursor = 0 end
+        local zombie = list:get(Brain.cursor)
+        Brain.cursor = Brain.cursor + 1
+        if (zombie:isUseless() or Zombies.homing[zombie]) and Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
+            Zombies.release(zombie, "Hivelight turned off in sandbox options")
+            count("woken: Hivelight turned off")
+        end
+    end
+end
+
+local function onTick()
+    if Brain.paused then return end
+    local start = getTimestampMs()
+    if not Config.get("Enabled") then
+        local cell = getCell()
+        local list = cell and cell:getZombieList()
+        if list and list:size() > 0 then releaseSlice(list, list:size()) end
+        return
+    end
+    if not Brain.startedAt and not isGamePaused() then Brain.startedAt = start end
+    local cell = getCell()
+    if not cell then return end
+    local list = cell:getZombieList()
+    local n = list:size()
+    Brain.population = n
+    Brain.placesThisTick = 0
+    Brain.tickStart = start
+    Brain.phaseTicks = (Brain.phaseTicks or 0) + 1
+    if n == 0 then return end
+
+    local phase = State.get()
+    local slice = math.min(n, math.max(Brain.SLICE_MIN, math.ceil(n / Brain.SLICE_ROUND_TICKS)))
+    for i = 1, slice do
+        if Brain.cursor >= n then Brain.cursor = 0 end
+        local zombie = list:get(Brain.cursor)
+        Brain.cursor = Brain.cursor + 1
+        if Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
+            H.try("Brain.think", Brain.think, zombie, phase)
+        end
+        if getTimestampMs() - start >= Brain.BUDGET_MS then
+            count("ticks over the time budget")
+            break
+        end
+    end
+end
+
+-- A local player moved far in an instant (teleport, a spawn chooser, a debug teleport): the area around
+-- them loads in with its zombies on the street, and in their sight none of them would be moved (test:
+-- Spawn Selector keeps the game paused on its map, the start grace was over by the time the player
+-- arrived). H.arrive lets instant moves ignore that player for a while.
+Brain.TELEPORT_TILES = 60
+local lastPos, lastPosAt = {}, 0
+local function checkArrivals()
+    local now = getTimestampMs()
+    if now - lastPosAt < 500 then return end
+    lastPosAt = now
+    if isServer() then return end
+    local list = IsoPlayer.getPlayers()
+    if not list then return end
+    for i = 0, list:size() - 1 do
+        local p = list:get(i)
+        if p and not p:isDead() then
+            local key = p:getPlayerNum()
+            local old = lastPos[key]
+            local x, y = p:getX(), p:getY()
+            if old then
+                local jump = math.sqrt((x - old.x) ^ 2 + (y - old.y) ^ 2)
+                if jump > Brain.TELEPORT_TILES then
+                    H.arrive(p, string.format("moved %.0f tiles at once", jump))
+                end
+            end
+            lastPos[key] = { x = x, y = y }
+        end
+    end
+end
+Events.OnTick.Add(H.Perf.wrap("arrivals", checkArrivals))
+
+local function statsText(t)
+    local parts = {}
+    for k, v in pairs(t) do parts[#parts + 1] = k .. " " .. v end
+    table.sort(parts)
+    return #parts > 0 and table.concat(parts, ", ") or "none"
+end
+
+-- Called by the Watch summary: decisions since the last call, then reset.
+function Brain.takeStats()
+    local text = statsText(Brain.stats)
+    Brain.stats = {}
+    return text
+end
+
+-- Called by Story at a phase change: decisions during the phase, then reset.
+-- Returns the stats table, its text and the number of Brain ticks during the phase.
+function Brain.takePhaseStats()
+    local t, ticks = Brain.phaseStats, Brain.phaseTicks or 0
+    Brain.phaseStats, Brain.phaseTicks = {}, 0
+    return t, statsText(t), ticks
+end
+
+function Brain.setPaused(paused, why)
+    if Brain.paused == paused then return end
+    Brain.paused = paused
+    H.info("brain", (paused and "automation PAUSED" or "automation resumed") .. " (" .. tostring(why) .. ")")
+end
+
+Bus.on("PhaseChanged", function(phase, old)
+    H.info("brain", "phase " .. tostring(old) .. " -> " .. phase .. (Brain.paused and " (automation paused)" or ""))
+end, "Hivelight")
+
+Events.OnTick.Add(H.Perf.wrap("brain", onTick))
+
+return Brain

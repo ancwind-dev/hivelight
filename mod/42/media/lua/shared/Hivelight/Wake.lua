@@ -1,0 +1,248 @@
+-- Stage 2: sleeping zombies wake up.
+--   noise      a sound (OnWorldSound) within part of its radius; walls and floors muffle it
+--   attacked   a sleeping zombie was hit: it wakes, and so do its nest-mates
+--   player     a player right next to a sleeper in the same building (or both outdoors)
+--   light      a lit flashlight (or lantern) shining at a sleeper: within part of its light distance, in
+--              the cone it points (a lantern lights all around, but not as far), seen by the player or
+--              in the same building
+--   nest-mate  woken by a zombie next to it that was attacked or found by a player
+-- A woken zombie stays awake Zombies.WOKEN_MS and as long as it chases someone; then Brain sends it
+-- back to a nest. Ignored: zombies (their own thumping), TVs and radios (they play all day in houses),
+-- invisible / ghost-mode players (debug tests, admins).
+-- Runs where the zombie is decided (SP, or the MP owner client); a hit on a zombie owned by someone else
+-- is sent to its owner (Zombies.command).
+
+require "Hivelight/Core"
+require "Hivelight/Config"
+require "Hivelight/Zombies"
+require "Hivelight/Brain"
+local H = Hivelight
+local Config, Zombies, Brain = H.Config, H.Zombies, H.Brain
+
+local Wake = {
+    SOUND_GAP_MS = 300,         -- the same sound (place and radius) is handled once per this
+    MAX_PER_SOUND = 40,         -- zombies woken by one sound at most
+    NEAR_CHECK_MS = 1000,
+    MATES_RADIUS = 4,
+    MATES_MAX = 5,              -- test 14: one push in the police station woke 21 nest-mates
+    MUFFLED = 0.5,              -- a wall or floor between the sound and the sleeper halves the range
+    LIGHT_CONE_DOT = 0.75,      -- a flashlight's cone: cos of its half angle (about 40 degrees)
+    LANTERN_SHARE = 0.5,        -- a light without a cone wakes at this share of the distance
+}
+H.Wake = Wake
+
+-- SleepDepth: share of a sound's radius that wakes, distance to a player that may wake, chance per second
+-- light: share of the light's distance that wakes, lightChance: chance per second at full strength, close by
+local DEPTH = {
+    { noise = 0.9, near = 3, chance = 0.6, light = 0.9, lightChance = 0.5 },
+    { noise = 0.6, near = 2, chance = 0.35, light = 0.6, lightChance = 0.3 },
+    { noise = 0.3, near = 1.5, chance = 0.15, light = 0.35, lightChance = 0.12 },
+}
+local function depth() return DEPTH[Config.get("SleepDepth")] or DEPTH[2] end
+
+-- Wake.seeQuiet (debug menu): invisible / ghost players wake sleepers too, to test waking while invisible
+Wake.seeQuiet = false
+local function quietPlayer(p)
+    return not Wake.seeQuiet and (p:isInvisible() or p:isGhostMode())
+end
+
+local function sleeper(z)
+    return z:isUseless() and not z:isDead() and Zombies.isOwnedHere(z) and Brain.isManaged(z)
+end
+
+local function wakeOne(zombie, trigger, detail)
+    Brain.count("woken: " .. trigger)
+    H.debug("wake", H.zid(zombie) .. " WOKE (" .. trigger .. ": " .. detail .. ") | " .. H.describe(zombie))
+    Zombies.wake(zombie, trigger .. " (" .. detail .. ")", trigger)
+end
+
+-- Zombies asleep next to this one wake too: in the same building, or close by outdoors.
+local function wakeMates(zombie, why)
+    local sq = zombie:getCurrentSquare()
+    if not sq then return end
+    local building = sq:getBuilding()
+    local list = getCell():getZombieList()
+    local r2 = Wake.MATES_RADIUS ^ 2
+    local n = 0
+    for i = 0, list:size() - 1 do
+        local z = list:get(i)
+        if z ~= zombie and sleeper(z) and math.floor(z:getZ()) == math.floor(zombie:getZ()) then
+            local zsq = z:getCurrentSquare()
+            if zsq and zsq:getBuilding() == building
+                and (z:getX() - zombie:getX()) ^ 2 + (z:getY() - zombie:getY()) ^ 2 <= r2 then
+                wakeOne(z, "nest-mate", H.zid(zombie) .. " " .. why)
+                n = n + 1
+                if n >= Wake.MATES_MAX then break end
+            end
+        end
+    end
+    if n > 0 then H.debug("wake", H.zid(zombie) .. " woke " .. n .. " nest-mates") end
+end
+
+-- Noise -------------------------------------------------------------------------------------------
+
+local lastSound = {}
+local function onSound(x, y, z, radius, volume, source)
+    if not Config.get("Enabled") or not Config.get("WakeOnNoise") or isServer() then return end
+    if Brain.paused or not x or not y then return end
+    x, y, z = math.floor(x), math.floor(y), math.floor(z or 0)
+    if source then
+        if instanceof(source, "IsoZombie") or instanceof(source, "IsoWaveSignal") then return end
+        if instanceof(source, "IsoPlayer") and quietPlayer(source) then return end
+    end
+    local key = tostring(x) .. "," .. tostring(y) .. "," .. tostring(radius)
+    local now = getTimestampMs()
+    if lastSound[key] and now - lastSound[key] < Wake.SOUND_GAP_MS then return end
+    lastSound[key] = now
+    local range = (radius or 0) * depth().noise
+    if range < 1 then return end
+    local cell = getCell()
+    local list = cell:getZombieList()
+    if not source then
+        -- a thump on a door or window has no source: a zombie making it is right there (test 12: one
+        -- zombie thumping woke its whole house, they went to the noise and thumped too)
+        for i = 0, list:size() - 1 do
+            local zz = list:get(i)
+            if math.abs(zz:getX() - x) <= 2 and math.abs(zz:getY() - y) <= 2
+                and string.find(tostring(zz:getCurrentStateName()), "Thump") then
+                return
+            end
+        end
+    end
+    local soundSq = cell:getGridSquare(x, y, z)
+    local soundBuilding = soundSq and soundSq:getBuilding()
+    local woken = 0
+    for i = 0, list:size() - 1 do
+        local zombie = list:get(i)
+        local dx, dy = zombie:getX() - x, zombie:getY() - y
+        if dx * dx + dy * dy <= range * range and sleeper(zombie) then
+            local r = range
+            local zsq = zombie:getCurrentSquare()
+            if math.floor(zombie:getZ()) ~= z then r = r * Wake.MUFFLED end
+            if zsq and zsq:getBuilding() ~= soundBuilding then r = r * Wake.MUFFLED end
+            local dist = math.sqrt(dx * dx + dy * dy)
+            -- certain near the source, unlikely at the edge of the range
+            if dist <= r and ZombRandFloat(0, 1) < 1 - 0.7 * dist / r then
+                local who = source and (instanceof(source, "IsoPlayer") and ("player " .. tostring(source:getUsername()))
+                    or tostring(source):gsub("@%x+", "")) or "no source"
+                wakeOne(zombie, "noise", string.format("radius %s volume %s at %d,%d,%d, %.0f tiles, %s", tostring(radius),
+                    tostring(volume), x, y, z, dist, who))
+                -- go and look, without breaking anything on the way (a sound goal makes it thump every door
+                -- between it and the noise); if it sees someone the game takes over
+                zombie:pathToLocation(x, y, z)
+                woken = woken + 1
+                if woken >= Wake.MAX_PER_SOUND then break end
+            end
+        end
+    end
+    if woken > 0 then
+        H.info("wake", string.format("a sound at %d,%d,%d (radius %s) woke %d zombies", x, y, z, tostring(radius), woken))
+    end
+end
+Events.OnWorldSound.Add(H.Perf.wrap("wake noise", onSound))
+
+-- Attacks -----------------------------------------------------------------------------------------
+
+Events.OnHitZombie.Add(function(zombie, attacker)
+    if not zombie or not zombie:isUseless() or not Config.get("Enabled") or not Config.get("WakeOnAttack") then return end
+    local who = instanceof(attacker, "IsoPlayer") and ("player " .. tostring(attacker:getUsername())) or tostring(attacker)
+    if Zombies.isOwnedHere(zombie) then
+        H.try("Wake.attacked", function()
+            wakeOne(zombie, "attacked", "by " .. who)
+            wakeMates(zombie, "was attacked")
+        end)
+    elseif isClient() then
+        Zombies.command(zombie, "wake", "attacked")
+    end
+end)
+
+-- Players close by --------------------------------------------------------------------------------
+
+-- The player's light: nil, or range, cone (bool), strength (0..1). getTorchStrength / getLightDistance /
+-- isTorchCone use the synced mpTorch* fields for a remote player, so this works for everyone in MP.
+local function lightOf(p, dep)
+    if not Config.get("WakeOnLight") then return nil end
+    local strength = p:getTorchStrength() or 0
+    local dist = p:getLightDistance() or 0
+    if strength <= 0 or dist <= 0 then return nil end
+    local cone = p:isTorchCone()
+    local range = dist * dep.light * (cone and 1 or Wake.LANTERN_SHARE)
+    if range < 1 then return nil end
+    return range, cone, math.min(1, strength)
+end
+
+-- Is the zombie lit by this player's light? Returns the distance if it is.
+local function litBy(e, zombie, zsq, dist)
+    if not e.light or dist > e.light then return nil end
+    if e.cone and dist > 0.5 then
+        local fx, fy = e.p:getForwardDirectionX(), e.p:getForwardDirectionY()
+        local dx, dy = (zombie:getX() - e.p:getX()) / dist, (zombie:getY() - e.p:getY()) / dist
+        if fx * dx + fy * dy < Wake.LIGHT_CONE_DOT then return nil end
+    end
+    -- the light reaches it: the player sees the square (through a window too), or both in one building
+    if e.p:isLocalPlayer() then
+        local i = e.p:getPlayerNum()
+        if zsq:isCouldSee(i) or zsq:isSeen(i) then return dist end
+    end
+    if zsq:getBuilding() ~= nil and zsq:getBuilding() == e.building then return dist end
+    return nil
+end
+
+local lastNear = 0
+local function checkNear()
+    local now = getTimestampMs()
+    if now - lastNear < Wake.NEAR_CHECK_MS then return end
+    lastNear = now
+    if not Config.get("Enabled") or isServer() or Brain.paused then return end
+    local nearOn = Config.get("WakeOnPlayerNear")
+    if not nearOn and not Config.get("WakeOnLight") then return end
+    local players = {}
+    local dep = depth()
+    for _, p in ipairs(H.players()) do
+        if not quietPlayer(p) and p:getCurrentSquare() then
+            local near, chance = dep.near, dep.chance
+            if p:isSneaking() then near, chance = near * 0.5, chance * 0.4
+            elseif p:isSprinting() then near, chance = near * 2, math.min(1, chance * 2)
+            elseif p:isRunning() then near, chance = near * 1.5, math.min(1, chance * 1.5) end
+            if not nearOn then near = 0 end
+            local light, cone, strength = lightOf(p, dep)
+            players[#players + 1] = { p = p, near = near, chance = chance, building = p:getCurrentSquare():getBuilding(),
+                light = light, cone = cone, strength = strength, reach = math.max(near, light or 0) }
+        end
+    end
+    if #players == 0 then return end
+    local list = getCell():getZombieList()
+    for i = 0, list:size() - 1 do
+        local zombie = list:get(i)
+        if zombie:isUseless() then
+            for _, e in ipairs(players) do
+                local p = e.p
+                local dx, dy = zombie:getX() - p:getX(), zombie:getY() - p:getY()
+                local d2 = dx * dx + dy * dy
+                if d2 <= e.reach * e.reach and math.floor(zombie:getZ()) == math.floor(p:getZ()) and sleeper(zombie) then
+                    local zsq = zombie:getCurrentSquare()
+                    local dist = math.sqrt(d2)
+                    local woke = false
+                    if zsq and dist <= e.near and zsq:getBuilding() == e.building and ZombRandFloat(0, 1) < e.chance then
+                        local how = p:isSneaking() and "sneaking" or (p:isSprinting() and "sprinting" or (p:isRunning() and "running" or "walking"))
+                        wakeOne(zombie, "player", string.format("%s %s %.1f tiles away", tostring(p:getUsername()), how, dist))
+                        wakeMates(zombie, "found by a player")
+                        woke = true
+                    end
+                    -- light: likely close by, unlikely at the edge of its reach
+                    if not woke and zsq and litBy(e, zombie, zsq, dist)
+                        and ZombRandFloat(0, 1) < dep.lightChance * e.strength * (1 - 0.6 * dist / e.light) then
+                        wakeOne(zombie, "light", string.format("%s's %s, %.1f tiles away (reach %.0f, strength %.2f)",
+                            tostring(p:getUsername()), e.cone and "flashlight" or "lantern", dist, e.light, e.strength))
+                        wakeMates(zombie, "woken by a light")
+                        woke = true
+                    end
+                    if woke then break end
+                end
+            end
+        end
+    end
+end
+Events.OnTick.Add(H.Perf.wrap("wake near", checkNear))
+
+return Wake

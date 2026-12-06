@@ -1,0 +1,9 @@
+name=Hivelight
+id=Hivelight
+author=anchorwind
+modversion=0.7.0
+versionMin=42.22
+description=Zombies sleep in buildings during the day and come out onto the streets at night. Noise, hits, flashlights and players close by wake them up. Everything is configurable in sandbox options. Has an API for other mods.
+poster=poster.png
+icon=icon.png
+tags=Build 42

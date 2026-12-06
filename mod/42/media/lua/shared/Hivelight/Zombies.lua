@@ -1,0 +1,702 @@
+-- Low-level zombie operations: who decides for a zombie, sleep, wake, walk to a nest.
+-- See docs/RESEARCH.md: sleep = setUseless(true), which the game syncs to every client.
+-- Every operation is logged (category "zombie" / "homing") with the zombie's full state.
+
+require "Hivelight/Core"
+require "Hivelight/Config"
+require "Hivelight/Bus"
+require "Hivelight/Net"
+require "Hivelight/Nests"
+local H = Hivelight
+local Bus, Config = H.Bus, H.Config
+
+local Zombies = {
+    homing = {},            -- zombie -> walk state, see Zombies.walkPlan
+    -- No fixed time per walk: zombies were sent 30..70 tiles and a slow one makes ~0.5 tile/s, so a
+    -- 2-minute limit ran out on the way (test 7). A walk fails when it stops getting closer instead.
+    NO_PROGRESS_MS = 60000,     -- a leg fails when the zombie got no tile closer to its point for this long
+    BREAK_TIMEOUT_MS = 180000,  -- the same on a sound leg (thumping a door down is slow)
+    MAX_TRIP_MS = 480000,       -- hard limit for a whole walk, whatever happens
+    ARRIVE_DIST = 1.5,
+    CHECK_MS = 1000,
+    STUCK_SECONDS = 5,      -- no movement this long while walking = path failed
+    MAX_RETRIES = 2,        -- re-issue the path this many times per leg
+    MAX_REPLANS = 2,        -- pick another building this many times
+    MAX_HIJACKS = 8,        -- give the path back this many times when wandering replaces it
+    GETUP_MS = 4000,
+    -- a sitting zombie needs GETUP_MS to stand up before it can walk
+    MIN_PROGRESS = 1.0,     -- a walk that failed after moving less than this: the zombie, not the way, is the problem
+    UNSEEN_FINISH_S = 3,    -- a walking zombie out of sight this many checks in a row finishes its walk instantly
+    WOKEN_MS = 90000,       -- a zombie woken by noise/attack/a player stays awake at least this long
+    THUMP_GIVEUP_MS = 8000, -- thumping this long on a leg that may not break: stop (test 18: inner doors, 60 s)
+}
+H.Zombies = Zombies
+
+local MD_KEY = "Hivelight"
+
+-- Local, unsynced per-zombie data. Lost on chunk unload and on owner change in MP.
+function Zombies.data(zombie)
+    local md = zombie:getModData()
+    local d = md[MD_KEY]
+    if not d then
+        -- jitter: where in a dusk/dawn transition this zombie reacts (0..1), so they do not all move at once
+        d = { state = "awake", jitter = ZombRand(1000) / 1000 }
+        md[MD_KEY] = d
+    end
+    return d
+end
+
+-- Who decides for this zombie: SP: this Lua state; MP client: the owner; MP server: nobody
+-- (the owner's packets would overwrite any change the server makes).
+function Zombies.isOwnedHere(zombie)
+    if isClient() then return not zombie:isRemoteZombie() end
+    if isServer() then return false end
+    return true
+end
+
+function Zombies.findByOnlineID(id)
+    local cell = getCell()
+    if not cell then return nil end
+    local list = cell:getZombieList()
+    for i = 0, list:size() - 1 do
+        local z = list:get(i)
+        if z:getOnlineID() == id then return z end
+    end
+    return nil
+end
+
+function Zombies.isAsleep(zombie) return zombie:isUseless() end
+
+-- Zombies sitting against a wall ignore pathToLocation (police station test: they kept sitting, and
+-- every failed walk marked the door they were sent to as blocked). They stand up when "alerted".
+function Zombies.isSitting(zombie)
+    if zombie:isSitAgainstWall() then return true end
+    local st = zombie:getCurrentStateName()
+    return st ~= nil and string.find(tostring(st), "Sitting") ~= nil
+end
+
+-- In the middle of something that must not be cut short: thumping, climbing, lunging, falling, getting up.
+function Zombies.isBusy(zombie)
+    local st = tostring(zombie:getCurrentStateName())
+    -- not Thump: a thump lasts until the door breaks (test 13: zombie#496, back from the night, thumped an
+    -- inner door of the police station all morning and was never put to sleep); sleep stops it (stopMoving)
+    return string.find(st, "Climb") or string.find(st, "Lunge") or string.find(st, "Attack")
+        or string.find(st, "Fall") or string.find(st, "GetUp") or string.find(st, "Stagger") or string.find(st, "OnGround")
+        or string.find(st, "HitReaction") or string.find(st, "Smash") or string.find(st, "ForceOpen")
+end
+
+-- Stop whatever the zombie is doing: path, walk, thump. setUseless does not: test 12 zombie#688 was
+-- put in a nest while walking (WalkTowardState keeps its own target), walked on "asleep" to a door and
+-- thumped it; the thumps woke the zombies sleeping around it, which went to the noise and broke more.
+function Zombies.stopMoving(zombie)
+    local pfb = zombie:getPathFindBehavior2()
+    if pfb then pfb:cancel() end
+    zombie:setPath2(nil)
+    zombie:setThumpTarget(nil)
+    local st = tostring(zombie:getCurrentStateName())
+    if string.find(st, "WalkToward") or string.find(st, "PathFind") or string.find(st, "Thump")
+        or string.find(st, "Lunge") or string.find(st, "TurnAlerted") then
+        zombie:changeState(ZombieIdleState.instance())
+    end
+end
+
+function Zombies.isIndoors(zombie)
+    local sq = zombie:getCurrentSquare()
+    return sq ~= nil and sq:getBuilding() ~= nil
+end
+
+local function watch(zombie, why) if H.Watch then H.Watch.add(zombie, why) end end
+
+-- Story: what happened to one zombie during one walk, written as a single [story] line when the walk
+-- ends (asleep, released, gave up, distracted, unloaded). Kept outside modData (not saved), weak keys.
+local stories = setmetatable({}, { __mode = "k" })
+local function clock()
+    local gt = getGameTime()
+    return gt and string.format("%02d:%02d", gt:getHour(), gt:getMinutes()) or "--:--"
+end
+function Zombies.story(zombie, text)
+    local st = stories[zombie]
+    if not st then
+        st = { started = getTimestampMs(), lines = {} }
+        stories[zombie] = st
+    end
+    if #st.lines < 24 then st.lines[#st.lines + 1] = clock() .. " " .. text
+    elseif #st.lines == 24 then st.lines[25] = "..." end
+end
+function Zombies.storyEnd(zombie, outcome)
+    local st = stories[zombie]
+    if not st then return end
+    stories[zombie] = nil
+    if H.Brain then H.Brain.count("walk ended: " .. (outcome:match("^ASLEEP %S+") or outcome:match("^%S+"))) end
+    H.debug("story", H.zid(zombie) .. string.format(" (%.0f s): ", (getTimestampMs() - st.started) / 1000)
+        .. table.concat(st.lines, " > ") .. " >> " .. outcome)
+end
+
+-- Sleeping pose (sandbox SitToSleep, % of sleepers): sit against a wall like the zombies the game itself
+-- seats. Only indoors, on a square with a wall (or, unseen, one step away from one in the same room),
+-- facing away from it. The game's ZombiePopulationManager.sitAgainstWall is not reachable from Lua; this
+-- is what it does: wall type bits 1 N, 2 S, 4 W, 8 E wall -> face S, N, E, W (two walls: diagonal).
+local function hasBit(v, b) return math.floor(v / b) % 2 == 1 end
+local function facingFor(sq)
+    local wt = sq and sq:getWallType() or 0
+    if wt <= 0 then return nil end
+    for _, c in ipairs({ { 1, 4, "SE" }, { 1, 8, "SW" }, { 2, 4, "NE" }, { 2, 8, "NW" } }) do
+        if hasBit(wt, c[1]) and hasBit(wt, c[2]) then return c[3] end
+    end
+    for _, c in ipairs({ { 1, "S" }, { 2, "N" }, { 4, "E" }, { 8, "W" } }) do
+        if hasBit(wt, c[1]) then return c[2] end
+    end
+    return nil
+end
+
+local function sitDown(zombie, d)
+    if Zombies.isSitting(zombie) then return "already sitting" end
+    local percent = Config.get("SitToSleep") or 0
+    if percent <= 0 then return nil end
+    if d.sitRoll == nil then d.sitRoll = ZombRand(100) end
+    if d.sitRoll >= percent then return nil end
+    local sq = zombie:getCurrentSquare()
+    if not sq or not sq:getBuilding() then return nil end
+    local face = facingFor(sq)
+    -- another zombie on this tile (test 15: two zombies sitting on one tile)
+    local crowded = not H.emptySquare(sq, zombie)
+    if (not face or crowded) and H.unwatched(sq) then
+        -- one step to an empty wall square of the same room, if nobody sees it
+        local room = sq:getRoom()
+        local cell = getCell()
+        for dx = -1, 1 do
+            for dy = -1, 1 do
+                local n = (dx ~= 0 or dy ~= 0) and cell:getGridSquare(sq:getX() + dx, sq:getY() + dy, sq:getZ())
+                if n and (not face or crowded) and n:getRoom() == room and H.emptySquare(n) and facingFor(n)
+                    and not sq:isBlockedTo(n) then
+                    zombie:setX(n:getX() + 0.5)
+                    zombie:setY(n:getY() + 0.5)
+                    zombie:setLastX(n:getX() + 0.5)
+                    zombie:setLastY(n:getY() + 0.5)
+                    zombie:setCurrent(n)
+                    zombie:setMovingSquareNow()
+                    sq, face, crowded = n, facingFor(n), false
+                end
+            end
+        end
+    end
+    if crowded then return nil end      -- stands: a sitting pair on one tile looks worse
+    if not face then return nil end
+    -- like the game's own seating (ZombiePopulationManager.sitAgainstWall): the flag (it is the animation
+    -- variable "issitting") and the direction only. 0.5.3 also called changeState(ZombieSittingState):
+    -- its enter() sets onFloor, the game then took the zombie for one lying on the floor (test 14: they lay
+    -- instead of sitting, and ZombieOnGroundState cleared the flag).
+    local dir = IsoDirections[face]
+    zombie:setDir(dir)
+    zombie:setForwardDirection(dir:ToVector())
+    zombie:setSitAgainstWall(true)
+    Zombies.poseChecks[zombie] = getTimestampMs() + 3000
+    return "sat down against the wall, facing " .. face
+end
+
+-- Falling asleep on a tile another zombie stands on: one step to an empty square of the same room (or
+-- of the street, outdoors), if nobody sees it. Test 16: night roamers walk indoors in crowds that share
+-- tiles, at dawn they slept where they stood ("arrived: already inside"), 37 asleep on shared tiles.
+-- true if moved.
+function Zombies.spreadOut(zombie)
+    local sq = zombie:getCurrentSquare()
+    if not sq or H.emptySquare(sq, zombie) or not H.unwatched(sq) then return false end
+    local room, building = sq:getRoom(), sq:getBuilding()
+    local cell = getCell()
+    for r = 1, 2 do
+        for dx = -r, r do
+            for dy = -r, r do
+                if math.abs(dx) == r or math.abs(dy) == r then
+                    local n = cell:getGridSquare(sq:getX() + dx, sq:getY() + dy, sq:getZ())
+                    if n and n:getRoom() == room and n:getBuilding() == building and H.emptySquare(n)
+                        and (r > 1 or not sq:isBlockedTo(n)) then
+                        zombie:setX(n:getX() + 0.5)
+                        zombie:setY(n:getY() + 0.5)
+                        zombie:setLastX(n:getX() + 0.5)
+                        zombie:setLastY(n:getY() + 0.5)
+                        zombie:setCurrent(n)
+                        zombie:setMovingSquareNow()
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- why: free text for logs. Stored as data.sleepReason (the self-test reads it).
+function Zombies.sleep(zombie, why)
+    local before = zombie:isUseless()
+    Zombies.homing[zombie] = nil
+    zombie:setUseless(true)
+    -- drop what is left of its path: a zombie put to sleep with a path still walked it (test 9: it slept
+    -- at the window, the path carried it back out to the street), and stop a walk or thump in progress
+    Zombies.stopMoving(zombie)
+    local d = Zombies.data(zombie)
+    d.state, d.sleepReason, d.sleptAt = "sleep", tostring(why), getTimestampMs()
+    local spread = Zombies.spreadOut(zombie)
+    if spread and H.Brain then H.Brain.count("asleep: stepped off a shared tile") end
+    local ok, pose = pcall(sitDown, zombie, d)
+    if not ok then H.warn("pose", "sitting down failed: " .. tostring(pose)) pose = nil end
+    if pose and pose ~= "already sitting" and H.Brain then H.Brain.count("asleep sitting against a wall") end
+    H.debug("zombie", "sleep (" .. tostring(why) .. "): useless " .. tostring(before) .. " -> "
+        .. tostring(zombie:isUseless()) .. (pose and (", " .. pose) or "") .. " | " .. H.describe(zombie))
+    Zombies.storyEnd(zombie, "ASLEEP " .. (Zombies.isIndoors(zombie) and "indoors" or "OUTDOORS") .. " (" .. tostring(why) .. ")")
+    Bus.emit("ZombieSleep", zombie)
+end
+
+-- reason: "phase ..." or a stage 2 trigger ("noise", "attacked", "player", "nest-mate"); triggers keep
+-- the zombie awake for WOKEN_MS (Brain leaves it alone, Watch counts it as legitimately awake).
+function Zombies.wake(zombie, reason, trigger)
+    local wasAsleep = zombie:isUseless()
+    if Zombies.homing[zombie] then Zombies.storyEnd(zombie, "woken: " .. tostring(reason)) end
+    Zombies.homing[zombie] = nil
+    zombie:setUseless(false)
+    local d = Zombies.data(zombie)
+    d.state, d.sleepReason = "awake", nil
+    d.placeTries, d.placeRetryAt, d.providedNest = nil, nil, nil
+    if trigger then
+        d.woken, d.wokenUntil = trigger, getTimestampMs() + Zombies.WOKEN_MS
+        -- a sitting zombie ignores paths: make it stand up (Wake then sends it to look at the noise)
+        if Zombies.isSitting(zombie) then
+            zombie:setTurnAlertedValues(math.floor(zombie:getX()) + 1, math.floor(zombie:getY()))
+        end
+    end
+    H.debug("zombie", "wake (" .. tostring(reason) .. "): useless " .. tostring(wasAsleep) .. " -> "
+        .. tostring(zombie:isUseless()) .. " | " .. H.describe(zombie))
+    if trigger then watch(zombie, "woken: " .. tostring(trigger)) end
+    if wasAsleep then Bus.emit("ZombieWake", zombie, trigger or reason or "phase") end
+end
+
+-- Night: stop controlling the zombie, it behaves like a vanilla zombie until the next day.
+function Zombies.release(zombie, why)
+    Zombies.homing[zombie] = nil
+    zombie:setUseless(false)
+    local d = Zombies.data(zombie)
+    d.state, d.sleepReason = "roam", nil
+    d.woken, d.wokenUntil, d.placeTries, d.placeRetryAt, d.providedNest = nil, nil, nil, nil, nil
+    H.debug("zombie", "released to roam (" .. tostring(why) .. ") | " .. H.describe(zombie))
+    Zombies.storyEnd(zombie, "ROAMING (" .. tostring(why) .. ")")
+end
+
+-- Walking ------------------------------------------------------------------------------------------
+
+-- to the centre of the leg's tile (leg.x, leg.y is its corner: measuring to the corner made a zombie
+-- standing outside a door count as "at the entrance", police station test)
+local function distTo(zombie, p)
+    return math.sqrt((zombie:getX() - p.x - 0.5) ^ 2 + (zombie:getY() - p.y - 0.5) ^ 2)
+end
+
+local function startLeg(zombie, h, why)
+    local leg = h.plan.legs[h.leg]
+    zombie:setUseless(false)
+    h.lastX, h.lastY, h.stuck = zombie:getX(), zombie:getY(), 0
+    if Zombies.isSitting(zombie) then
+        -- make it stand up first (the same call the game uses when a zombie turns to a sound)
+        zombie:setTurnAlertedValues(leg.x, leg.y)
+        h.getUpUntil = getTimestampMs() + Zombies.GETUP_MS
+        Zombies.story(zombie, "sitting, standing up")
+        H.info("homing", H.zid(zombie) .. " is sitting: alerted it to stand up before walking to " .. leg.label
+            .. " [" .. why .. "] | " .. H.describe(zombie))
+        return
+    end
+    h.getUpUntil = nil
+    if h.legStarted ~= h.leg then
+        -- a new leg: progress is measured towards its point from here
+        h.legStarted, h.bestDist, h.progressAt, h.hijacks = h.leg, nil, getTimestampMs(), 0
+    end
+    if leg.sound then
+        -- a sound goal: the game lets the zombie thump the window/door in its way (see Nests.lua)
+        zombie:pathToSound(leg.x, leg.y, leg.z)
+    else
+        zombie:pathToLocation(leg.x, leg.y, leg.z)
+    end
+    Zombies.story(zombie, string.format("leg %d %s %.0f tiles [%s]", h.leg, leg.label, distTo(zombie, leg), why))
+    H.info("homing", H.zid(zombie) .. " leg " .. h.leg .. "/" .. #h.plan.legs .. " " .. leg.label .. " -> "
+        .. leg.x .. "," .. leg.y .. "," .. leg.z .. string.format(" (%.1f tiles) [%s] | ", distTo(zombie, leg), why) .. H.describe(zombie))
+end
+
+-- Follow a plan from Nests.planFor and fall asleep at the end (see updateHoming for failures).
+function Zombies.walkPlan(zombie, plan, why)
+    if plan.kind == "here" or #plan.legs == 0 then
+        Zombies.sleep(zombie, "arrived: already inside")
+        return
+    end
+    local d = Zombies.data(zombie)
+    d.state, d.plan = (plan.kind == "exit") and "leaving" or "homing", plan.kind
+    local h = Zombies.homing[zombie]
+    if not h then
+        Zombies.story(zombie, string.format("%s at %.0f,%.0f,%d %s, %s, plan %s", why, zombie:getX(), zombie:getY(),
+            math.floor(zombie:getZ()), Zombies.isIndoors(zombie) and "indoors" or "outdoors",
+            H.hidden(zombie:getCurrentSquare()) and "unseen" or "IN SIGHT", plan.kind))
+    end
+    local replans, exclude = 0, {}
+    if h then replans, exclude = h.replans, h.exclude end
+    h = {
+        plan = plan, leg = 1, retries = 0, replans = replans, exclude = exclude,
+        startX = h and h.startX or zombie:getX(), startY = h and h.startY or zombie:getY(),
+        startedAt = h and h.startedAt or getTimestampMs(),
+        deadline = h and h.deadline or getTimestampMs() + Zombies.MAX_TRIP_MS,
+    }
+    Zombies.homing[zombie] = h
+    watch(zombie, "homing")
+    startLeg(zombie, h, why)
+end
+
+local function giveUp(zombie, h, reason)
+    local secs = (getTimestampMs() - h.startedAt) / 1000
+    H.info("homing", H.zid(zombie) .. string.format(" GAVE UP (%s) after %.0f s: %s", h.plan.kind, secs, reason))
+    if h.plan.kind == "exit" then
+        Zombies.release(zombie, "could not get outside: " .. reason)
+    elseif Config.get("InstantWhenUnseen") and H.unwatched(zombie:getCurrentSquare())
+        and Zombies.placeInNest(zombie, "gave up walking, " .. H.unwatchedWhy(zombie:getCurrentSquare()), H.unwatched) then
+        return  -- nobody sees it: into a room instead of asleep in the street
+    else
+        Zombies.sleep(zombie, "gave up: " .. reason)
+    end
+end
+
+-- The current leg failed (path lost or stuck) after all retries.
+local function legFailed(zombie, h, reason)
+    local leg = h.plan.legs[h.leg]
+    H.info("homing", H.zid(zombie) .. " leg " .. h.leg .. " " .. leg.label .. " FAILED: " .. reason .. " | " .. H.describe(zombie))
+    Zombies.story(zombie, "leg " .. h.leg .. " FAILED: " .. reason)
+    if H.Brain then H.Brain.count("walk leg failed") end
+    local progress = math.sqrt((zombie:getX() - h.startX) ^ 2 + (zombie:getY() - h.startY) ^ 2)
+    local entering = h.plan.kind == "nest" or h.plan.kind == "breakin"
+    if entering and h.leg > 1 and Zombies.isIndoors(zombie) then
+        Zombies.sleep(zombie, "arrived: inside, room tile unreachable")
+    elseif progress < Zombies.MIN_PROGRESS then
+        -- it never really moved: do not blame the entrance (that blocked it for everybody else)
+        giveUp(zombie, h, string.format("the zombie does not move (%.1f tiles in total), state %s",
+            progress, tostring(zombie:getCurrentStateName())))
+    elseif entering then
+        -- could not get in: this entrance is no good, try again (same building's other entrances or another one)
+        H.Nests.markBlocked(h.plan.def, h.plan.entrance)
+        if h.replans >= Zombies.MAX_REPLANS then
+            giveUp(zombie, h, "no reachable nest after " .. h.replans .. " replans")
+            return
+        end
+        h.replans = h.replans + 1
+        if #H.Nests.entrances(h.plan.def).open == 0 then h.exclude[h.plan.def:getIDString()] = true end
+        local plan = H.Nests.planFor(zombie:getX(), zombie:getY(), h.exclude, zombie:getZ())
+        if not plan then
+            giveUp(zombie, h, "no other building")
+            return
+        end
+        Zombies.walkPlan(zombie, plan, "replan " .. h.replans)
+    else
+        giveUp(zombie, h, leg.label .. " unreachable")
+    end
+end
+
+-- Walk this leg with a sound goal from now on, so the zombie breaks what blocks its path (the game lets
+-- a zombie thump only when chasing or following a sound, see Nests.lua). Only if BreakIn allows doors:
+-- the game does not let us choose what gets thumped. true if switched.
+local function breakThrough(leg)
+    -- never inside a nest on the way to a room: that is through the building's own doors (test 8:
+    -- zombies already inside knocked out inner doors to reach a random room tile)
+    if leg.sound or leg.inside and not leg.entrance or Config.get("BreakIn") < 3 then return false end
+    leg.sound = true
+    return true
+end
+
+-- 3 s after sitting a zombie down: is it really sitting? (the log says what the game made of it)
+Zombies.poseChecks = setmetatable({}, { __mode = "k" })
+local function checkPoses(now)
+    for zombie, at in pairs(Zombies.poseChecks) do
+        if now >= at then
+            Zombies.poseChecks[zombie] = nil
+            local ok = zombie:isSitAgainstWall() and string.find(tostring(zombie:getCurrentStateName()), "Sitting") ~= nil
+            H.debug("pose", H.zid(zombie) .. (ok and " sits: OK" or " does NOT sit")
+                .. ": sitAgainstWall " .. tostring(zombie:isSitAgainstWall()) .. ", onFloor " .. tostring(zombie:isOnFloor())
+                .. ", state " .. tostring(zombie:getCurrentStateName()) .. " | " .. H.describe(zombie))
+            if H.Brain then H.Brain.count(ok and "pose check: sitting" or "pose check: NOT sitting") end
+        end
+    end
+end
+
+local lastCheck = 0
+local function updateHoming()
+    local now = getTimestampMs()
+    if now - lastCheck < Zombies.CHECK_MS then return end
+    lastCheck = now
+    checkPoses(now)
+    for zombie, h in pairs(Zombies.homing) do
+        if zombie:isDead() or not zombie:getCurrentSquare() then
+            H.info("homing", H.zid(zombie) .. " cancelled (dead or unloaded)")
+            Zombies.storyEnd(zombie, zombie:isDead() and "DIED" or "UNLOADED while walking")
+            Zombies.homing[zombie] = nil
+        else
+            local leg = h.plan.legs[h.leg]
+            local dist = distTo(zombie, leg)
+            local step = math.sqrt((zombie:getX() - h.lastX) ^ 2 + (zombie:getY() - h.lastY) ^ 2)
+            h.lastX, h.lastY = zombie:getX(), zombie:getY()
+            if step < 0.05 then h.stuck = h.stuck + 1 else h.stuck = 0 end
+            local pfb = zombie:getPathFindBehavior2()
+            local hasGoal = pfb and (pfb:isGoalLocation() or pfb:isGoalSound())
+            -- The zombie's own idle wandering can replace our path with its own (self-test 2: a zombie
+            -- that was climbing a fence got a wander goal and walked off for 40 s). Ours = target on our leg.
+            local ours = hasGoal and math.abs(pfb:getTargetX() - leg.x) <= 1.5 and math.abs(pfb:getTargetY() - leg.y) <= 1.5
+            local stateName = tostring(zombie:getCurrentStateName())
+            local busy = string.find(stateName, "Climb") or string.find(stateName, "Fall") or string.find(stateName, "Stagger") or string.find(stateName, "GetUp")
+                or string.find(stateName, "Thump")
+            if not string.find(stateName, "Thump") then h.thumpStart = nil end
+            H.trace("homing", H.zid(zombie) .. string.format(" leg %d dist %.1f moved %.2f stuck %ds goal %s ours %s | ",
+                h.leg, dist, step, h.stuck, tostring(hasGoal), tostring(ours)) .. H.describe(zombie))
+
+            if not h.bestDist or dist < h.bestDist - 1 then
+                h.bestDist, h.progressAt, h.hijacks, h.retries = dist, now, 0, 0
+            elseif string.find(stateName, "Climb") then
+                h.progressAt = now      -- climbing through a window or over a fence is progress too
+            end
+            local entering = h.plan.kind == "nest" or h.plan.kind == "breakin"
+            local allowance = leg.sound and Zombies.BREAK_TIMEOUT_MS or Zombies.NO_PROGRESS_MS
+
+            -- Nobody sees it: finish the walk now (into a nest / out to the street), no more pathfinding.
+            -- Saves CPU with big populations, and no zombie stays stuck out of sight for long.
+            if not busy and not h.getUpUntil and not Zombies.isSitting(zombie)
+                and Config.get("InstantWhenUnseen") and H.unwatched(zombie:getCurrentSquare()) then
+                h.unseen = (h.unseen or 0) + 1
+            else
+                h.unseen = 0
+            end
+            local finished = false
+            -- fast-forward: at once (one check is a game quarter-hour at speed 4)
+            if h.unseen >= Zombies.UNSEEN_FINISH_S or (h.unseen > 0 and H.fastForward()) then
+                h.unseen = 0
+                local why = string.format("walk finished %s after %.0f s",
+                    H.hidden(zombie:getCurrentSquare()) and "out of sight" or "at once (fast-forward)", (now - h.startedAt) / 1000)
+                if h.plan.kind == "exit" then
+                    finished = Zombies.placeOutside(zombie, why, H.unwatched)
+                else
+                    finished = Zombies.placeInNest(zombie, why, H.unwatched)
+                end
+                if finished and H.Brain then
+                    H.Brain.count(H.fastForward() and "walk finished at once (fast-forward)" or "walk finished out of sight")
+                end
+            end
+
+            local gettingUp = h.getUpUntil ~= nil
+            if finished then
+                -- moved and asleep / released: nothing else to do
+            elseif gettingUp and now < h.getUpUntil then
+                -- standing up, give it time
+            elseif gettingUp then
+                if Zombies.isSitting(zombie) then
+                    giveUp(zombie, h, "did not stand up")
+                else
+                    H.info("homing", H.zid(zombie) .. " stood up")
+                    startLeg(zombie, h, "stood up")
+                end
+            elseif not busy and math.floor(zombie:getZ()) == leg.z and dist <= Zombies.ARRIVE_DIST
+                and (not leg.inside or Zombies.isIndoors(zombie))
+                and (not leg.outside or not Zombies.isIndoors(zombie)) then
+                if h.leg < #h.plan.legs then
+                    H.info("homing", H.zid(zombie) .. " reached " .. leg.label)
+                    h.leg, h.retries = h.leg + 1, 0
+                    startLeg(zombie, h, "next leg")
+                else
+                    local secs = (now - h.startedAt) / 1000
+                    H.info("homing", H.zid(zombie) .. string.format(" ARRIVED (%s) after %.0f s", h.plan.kind, secs))
+                    if h.plan.kind == "exit" then
+                        Zombies.release(zombie, "arrived outside")
+                    else
+                        Zombies.sleep(zombie, "arrived: " .. h.plan.kind)
+                    end
+                end
+            elseif not busy and entering and not leg.inside and Zombies.isIndoors(zombie) then
+                -- inside a building before its entrance (the path led through another window or door, it
+                -- broke it): any building is a nest, go a bit further in and sleep there
+                local rx, ry, rz, room = H.Nests.tileInRoom(math.floor(zombie:getX()), math.floor(zombie:getY()), math.floor(zombie:getZ()))
+                if rx then
+                    h.plan.legs, h.leg, h.retries = { { x = rx, y = ry, z = rz, inside = true,
+                        label = "room '" .. tostring(room:getName()) .. "'" } }, 1, 0
+                    h.legStarted = nil
+                    startLeg(zombie, h, "got inside on the way")
+                else
+                    Zombies.sleep(zombie, "arrived: got inside on the way")
+                end
+            elseif now > h.deadline then
+                giveUp(zombie, h, string.format("walking for over %.0f s", Zombies.MAX_TRIP_MS / 1000))
+            elseif now - h.progressAt > allowance then
+                legFailed(zombie, h, string.format("no closer to %s for %.0f s", leg.label, (now - h.progressAt) / 1000))
+            elseif h.plan.kind ~= "exit" and zombie:getTarget() then
+                -- it saw someone: chasing wins over going to bed; Brain sends it again once it loses the target
+                local d = Zombies.data(zombie)
+                Zombies.homing[zombie] = nil
+                d.state, d.sleepReason = "awake", nil
+                H.info("homing", H.zid(zombie) .. string.format(" DISTRACTED after %.0f s: chasing a target, walk cancelled | ",
+                    (now - h.startedAt) / 1000) .. H.describe(zombie))
+                Zombies.storyEnd(zombie, "DISTRACTED: chasing " .. tostring(zombie:getTarget()))
+            elseif busy and string.find(stateName, "Thump") and not leg.sound
+                and now - (h.thumpStart or now) >= Zombies.THUMP_GIVEUP_MS then
+                -- The pathfinder routes through closed doors, and the game lets a walking zombie thump a door
+                -- in its way even on a location goal (test 18: at dusk, zombies leaving in sight thumped inner
+                -- doors for 60 s). This leg may not break anything: stop.
+                local secs = (now - h.thumpStart) / 1000
+                Zombies.stopMoving(zombie)
+                h.thumpStart = nil
+                if H.Brain then H.Brain.count("stopped thumping on a walk that may not break") end
+                Zombies.story(zombie, string.format("thumped %.0f s on the way, stopped", secs))
+                H.info("homing", H.zid(zombie) .. string.format(" thumped %.0f s on a leg that may not break (%s), stopped | ", secs, leg.label)
+                    .. H.describe(zombie))
+                if h.plan.kind == "exit" then
+                    Zombies.release(zombie, "the way out is through a closed door: awake inside")
+                else
+                    legFailed(zombie, h, string.format("thumping a closed door for %.0f s", secs))
+                end
+            elseif busy then
+                if string.find(stateName, "Thump") then h.thumpStart = h.thumpStart or now end
+                if string.find(stateName, "Thump") and not h.thumping then
+                    h.thumping = true
+                    Zombies.story(zombie, "breaking " .. leg.label)
+                    H.info("homing", H.zid(zombie) .. string.format(" is BREAKING the way in (%s) after %.0f s | ", leg.label,
+                        (now - h.startedAt) / 1000) .. H.describe(zombie))
+                end
+                h.stuck = 0     -- climbing a fence or getting up: let the animation finish, then check again
+            elseif hasGoal and not ours then
+                -- Only interruptions without progress count (the counter is reset when the zombie gets closer).
+                -- The game takes over only an idle zombie, so our path has already ended: usually in front of a
+                -- closed window or door the pathfinder routed it through (test 7: around the police station
+                -- and up to its closed front window). From the second one on: break through.
+                h.hijacks = (h.hijacks or 0) + 1
+                if h.hijacks > Zombies.MAX_HIJACKS then
+                    legFailed(zombie, h, "path replaced by wandering " .. h.hijacks .. " times")
+                else
+                    local how = (h.hijacks >= 2 and breakThrough(leg)) and ", breaking through" or ""
+                    startLeg(zombie, h, string.format("path replaced by wandering (to %.0f,%.0f), #%d%s",
+                        pfb:getTargetX(), pfb:getTargetY(), h.hijacks, how))
+                end
+            elseif not hasGoal or h.stuck >= Zombies.STUCK_SECONDS then
+                local reason = (not hasGoal) and "path goal lost" or ("stuck " .. h.stuck .. " s")
+                if entering and leg.inside and not leg.entrance and Zombies.isIndoors(zombie) then
+                    -- inside the nest already, only the room tile is not reachable: sleep here
+                    Zombies.sleep(zombie, "arrived: inside, stopped on the way to the room (" .. reason .. ")")
+                elseif h.retries < Zombies.MAX_RETRIES then
+                    h.retries = h.retries + 1
+                    -- stuck: most likely in front of a closed window or door the path goes through
+                    local how = breakThrough(leg) and ", breaking through" or ""
+                    startLeg(zombie, h, "retry " .. h.retries .. " after " .. reason .. how)
+                else
+                    legFailed(zombie, h, reason)
+                end
+            end
+        end
+    end
+end
+
+Events.OnTick.Add(H.Perf.wrap("walks", updateHoming))
+
+-- Instant moves: a zombie nobody is looking at is moved straight to where it was going.
+-- teleportTo alone is not enough: it changes the position but the zombie stays listed on its old square
+-- (ensureOnTile does nothing when it has one), and the game saves zombies by the squares that list
+-- them: when the area unloaded and loaded again the zombie was back where it started, asleep in the
+-- street (test 9: 39 such zombies, most exactly at their old spot). setCurrent + setMovingSquareNow
+-- move it to the new square's list, like walking does.
+local function teleport(zombie, sq)
+    local tx, ty, tz = sq:getX(), sq:getY(), sq:getZ()
+    Zombies.stopMoving(zombie)
+    zombie:teleportTo(tx, ty, tz)
+    zombie:setX(tx + 0.5)
+    zombie:setY(ty + 0.5)
+    zombie:setLastX(tx + 0.5)
+    zombie:setLastY(ty + 0.5)
+    zombie:setCurrent(sq)
+    zombie:setMovingSquareNow()
+    return sq:getMovingObjects():contains(zombie)
+end
+
+-- Into a free room of a nearby building and asleep. ok(square) decides which rooms are out of sight.
+-- true if done; false, reason if no room (Nests.roomSpot says what it tried).
+function Zombies.placeInNest(zombie, why, ok)
+    local tx, ty, tz, def, roomName, sq, provider = H.Nests.roomSpot(zombie:getX(), zombie:getY(), ok, zombie:getZ())
+    if not tx then return false, ty end
+    local fromX, fromY, fromZ = zombie:getX(), zombie:getY(), math.floor(zombie:getZ())
+    local listed = teleport(zombie, sq)
+    -- a provided nest may be outdoors: Brain must not move the zombie "into a building" from there
+    Zombies.data(zombie).providedNest = provider
+    H.debug("place", string.format("%s INTO NEST %.1f,%.1f,%d -> %d,%d,%d room '%s' of %s (%.0f tiles) [%s]%s",
+        H.zid(zombie), fromX, fromY, fromZ, tx, ty, tz, tostring(roomName), def and def:getIDString() or "no building",
+        math.sqrt((tx - fromX) ^ 2 + (ty - fromY) ^ 2), why, listed and "" or " NOT LISTED ON THE NEW SQUARE"))
+    if Zombies.homing[zombie] then Zombies.story(zombie, "moved into room '" .. tostring(roomName) .. "' (" .. why .. ")") end
+    Zombies.sleep(zombie, "placed in a nest (" .. why .. ")")
+    return true
+end
+
+-- Night: out to a free street square near it and released. true if done; false, reason if none.
+function Zombies.placeOutside(zombie, why, ok)
+    local tx, ty, sq = H.Nests.streetSpot(zombie:getX(), zombie:getY(), ok)
+    if not tx then return false, "no free unseen street tile within 20 tiles" end
+    local fromX, fromY, fromZ = zombie:getX(), zombie:getY(), math.floor(zombie:getZ())
+    local listed = teleport(zombie, sq)
+    H.debug("place", string.format("%s OUT TO STREET %.1f,%.1f,%d -> %d,%d,0 (%.0f tiles) [%s]%s", H.zid(zombie),
+        fromX, fromY, fromZ, tx, ty, math.sqrt((tx - fromX) ^ 2 + (ty - fromY) ^ 2), why,
+        listed and "" or " NOT LISTED ON THE NEW SQUARE"))
+    if Zombies.homing[zombie] then Zombies.story(zombie, "moved out to the street (" .. why .. ")") end
+    Zombies.release(zombie, "placed outside (" .. why .. ")")
+    return true
+end
+
+-- Commands -----------------------------------------------------------------------------------------
+
+-- Apply an action to a zombie this Lua state decides for.
+-- "nest": walk to the nearest open building and sleep inside (see Nests.planFor for the fallbacks).
+-- "leave": wake up and walk out of the building to the street, then roam freely.
+function Zombies.apply(zombie, action, why)
+    why = why or "command"
+    if action == "sleep" then
+        Zombies.sleep(zombie, why)
+    elseif action == "wake" then
+        Zombies.wake(zombie, why, why)
+    elseif action == "nest" then
+        local sitting = Zombies.isSitting(zombie)
+        if sitting and Zombies.isIndoors(zombie) then
+            Zombies.sleep(zombie, "sitting: resting in place, indoors")
+            return
+        end
+        local plan = H.Nests.planFor(zombie:getX(), zombie:getY(), nil, zombie:getZ())
+        if sitting and (not plan or plan.kind == "wall") then
+            -- nothing to get into: it stays sitting where it is (it is already against a wall)
+            Zombies.sleep(zombie, "sitting: resting in place, no shelter")
+        elseif plan then
+            Zombies.walkPlan(zombie, plan, why)
+        else
+            Zombies.sleep(zombie, why .. ", no building nearby")
+        end
+    elseif action == "leave" then
+        -- wake and walk out to the street; outdoors already: just release
+        local sq = zombie:getCurrentSquare()
+        local plan = sq and sq:getBuilding() and H.Nests.exitFor(zombie:getX(), zombie:getY(), zombie:getZ())
+        if plan and plan.legs[2] and plan.legs[2].breaking then
+            -- every way out is closed: it stays inside, awake, rather than break a window in front of the
+            -- player (test 15: 42 zombies in the police station thumped windows from 20:05 to 22:00, at
+            -- game speed 4). Unseen zombies never get here, they are moved out (Brain).
+            if H.Brain then H.Brain.count("no open way out, awake inside") end
+            Zombies.release(zombie, why .. ", no open way out: awake inside")
+        elseif plan then
+            zombie:setUseless(false)
+            Zombies.walkPlan(zombie, plan, why)
+        else
+            Zombies.release(zombie, why .. ((sq and sq:getBuilding()) and ", no street tile found" or ", already outside"))
+        end
+    else
+        H.warn("zombie", "unknown action " .. tostring(action))
+    end
+end
+
+-- Apply an action to any zombie: here if we own it, otherwise through the server to its owner.
+-- Returns "local" or "server".
+function Zombies.command(zombie, action, why)
+    if Zombies.isOwnedHere(zombie) then
+        Zombies.apply(zombie, action, why)
+        return "local"
+    end
+    local args = { id = zombie:getOnlineID(), action = action, why = why }
+    H.info("net", "send zombie command " .. action .. " for remote " .. H.describe(zombie))
+    sendClientCommand(getPlayer(), H.Net.MODULE, H.Net.ZOMBIE, args)
+    return "server"
+end
+
+return Zombies

@@ -1,0 +1,24 @@
+# Globals the mod may use (tools/LuaCheck.java). Anything else is reported as an error: usually a
+# forgotten "local X = H.X" or a typo. Add a name here only after checking it is a real global.
+
+# our own
+Hivelight
+
+# Lua standard library (Kahlua)
+assert error ipairs pairs next pcall print require select tostring tonumber type unpack
+setmetatable getmetatable rawget rawset rawequal
+math string table os coroutine
+
+# game Lua API
+ArrayList Events SandboxVars ZombRand ZombRandFloat instanceof
+IsoPlayer ISContextMenu
+getActivatedMods getCell getClimateManager getDebug getFileWriter getGameSpeed getGameTime
+getOnlinePlayers getPlayer getSpecificPlayer getNumActivePlayers getTimestamp getTimestampMs getWorld
+isAdmin isClient isServer isGamePaused
+sendClientCommand sendServerCommand
+ZombieIdleState
+IsoDirections
+isoToScreenX isoToScreenY getTextManager UIFont
+
+# other mods: their global tables, read only by Compat modules (nil when the mod is not active)
+SpawnSelector

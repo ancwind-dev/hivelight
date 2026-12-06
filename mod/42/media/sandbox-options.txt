@@ -1,0 +1,133 @@
+VERSION = 1,
+
+option Hivelight.Enabled
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_Enabled,
+}
+
+option Hivelight.FollowSeasons
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_FollowSeasons,
+}
+
+option Hivelight.DuskHour
+{
+    type = integer,
+    default = 21,
+    min = 0,
+    max = 23,
+    page = Hivelight,
+    translation = Hivelight_DuskHour,
+}
+
+option Hivelight.DawnHour
+{
+    type = integer,
+    default = 6,
+    min = 0,
+    max = 23,
+    page = Hivelight,
+    translation = Hivelight_DawnHour,
+}
+
+option Hivelight.TransitionMinutes
+{
+    type = integer,
+    default = 60,
+    min = 0,
+    max = 180,
+    page = Hivelight,
+    translation = Hivelight_TransitionMinutes,
+}
+
+option Hivelight.BreakIn
+{
+    type = enum,
+    numValues = 4,
+    default = 3,
+    page = Hivelight,
+    translation = Hivelight_BreakIn,
+    valueTranslation = Hivelight_BreakIn,
+}
+
+option Hivelight.StartInNests
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_StartInNests,
+}
+
+option Hivelight.InstantWhenUnseen
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_InstantWhenUnseen,
+}
+
+option Hivelight.WakeOnNoise
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_WakeOnNoise,
+}
+
+option Hivelight.WakeOnAttack
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_WakeOnAttack,
+}
+
+option Hivelight.WakeOnPlayerNear
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_WakeOnPlayerNear,
+}
+
+option Hivelight.WakeOnLight
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_WakeOnLight,
+}
+
+option Hivelight.SleepDepth
+{
+    type = enum,
+    numValues = 3,
+    default = 2,
+    page = Hivelight,
+    translation = Hivelight_SleepDepth,
+    valueTranslation = Hivelight_SleepDepth,
+}
+
+option Hivelight.SitToSleep
+{
+    type = integer,
+    default = 40,
+    min = 0,
+    max = 100,
+    page = Hivelight,
+    translation = Hivelight_SitToSleep,
+}
+
+option Hivelight.DebugLog
+{
+    type = boolean,
+    default = false,
+    page = Hivelight,
+    translation = Hivelight_DebugLog,
+}

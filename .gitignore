@@ -1,0 +1,6 @@
+# Editors / OS
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+desktop.ini

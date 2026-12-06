@@ -59,7 +59,7 @@ Nests.AREA_CACHE_MAX = 400      -- blocks kept; the cache is dropped when it gro
 Nests.BAD_ROOM_MS = 10000       -- a room with no free square found is skipped this long
 Nests.UNLOADED_ROOM_MS = 3000   -- the same for a room whose squares are not loaded yet
 local areas, areaCount = {}, 0
-local badRooms = {}             -- RoomDef id -> until (ms)
+local badRooms = {}             -- RoomDef id -> { untilMs, why = "blocked" | "unloaded" }
 local capacities = {}           -- RoomDef id -> zombies it holds
 Nests.stats = { listHits = 0, listMisses = 0, badRoomSkips = 0 }
 
@@ -108,7 +108,7 @@ Nests.buildingsNear = buildingsNear
 function Nests.cacheText()
     local st = Nests.stats
     local bad, now = 0, getTimestampMs()
-    for _, t in pairs(badRooms) do if t > now then bad = bad + 1 end end
+    for _, b in pairs(badRooms) do if b.untilMs > now and b.why == "blocked" then bad = bad + 1 end end
     return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d)",
         areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad)
 end
@@ -361,8 +361,11 @@ end
 -- one small house (5 in a closet) and at night they jammed its only window for hours. When every room
 -- near is full, a second pass allows OVERFILL times the capacity (huge populations), then nothing.
 -- Returns x, y, z, def, room name, square; or nil, reason (what was tried and why it failed, for the log).
+-- roomSpotIn also returns, on failure, how many buildings it found within r (third value).
 Nests.PLACE_RADIUS = 25
 Nests.PLACE_RADIUS_FAR = 60     -- nothing within PLACE_RADIUS (fields, outskirts: test 12, 552 tries): look this far
+Nests.PLACE_RADIUS_RURAL = 120  -- still fewer than PLACE_BUILDINGS buildings found (country roads, test 21: a sleeper
+                                -- 61 tiles from the only house stood asleep on the road all day): look this far
 Nests.PLACE_BUILDINGS = 12      -- nearest buildings tried
 Nests.PLACE_ROOMS = 8           -- rooms tried per building
 Nests.TILES_PER_ZOMBIE = 6
@@ -453,10 +456,18 @@ function Nests.roomSpot(x, y, ok, z)
     end
     local tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS)
     if tx then return tx, ty, tz, def, name, sq end
-    local reason = ty
+    local text = "within " .. Nests.PLACE_RADIUS .. ": " .. tostring(ty)
+    local seen
     tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_FAR)
     if tx then return tx, ty, tz, def, name, sq end
-    return nil, "within " .. Nests.PLACE_RADIUS .. ": " .. tostring(reason) .. "; within " .. Nests.PLACE_RADIUS_FAR .. ": " .. tostring(ty)
+    text, seen = text .. "; within " .. Nests.PLACE_RADIUS_FAR .. ": " .. tostring(ty), tz
+    -- a wider ring only helps when the far one did not already offer the nearest PLACE_BUILDINGS
+    if seen < Nests.PLACE_BUILDINGS then
+        tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL)
+        if tx then return tx, ty, tz, def, name .. " (searched up to " .. Nests.PLACE_RADIUS_RURAL .. " tiles)", sq end
+        text = text .. "; within " .. Nests.PLACE_RADIUS_RURAL .. ": " .. tostring(ty)
+    end
+    return nil, text
 end
 
 roomSpotIn = function(x, y, ok, r)
@@ -473,7 +484,7 @@ roomSpotIn = function(x, y, ok, r)
     end
     if #list == 0 then
         return nil, "no building within " .. r .. " tiles" .. (skipped > 0 and " (except the player's)" or "")
-            .. (filtered > 0 and (" (" .. filtered .. " refused by another mod)") or "")
+            .. (filtered > 0 and (" (" .. filtered .. " refused by another mod)") or ""), 0
     end
     local counts = roomCounts()
     local now = getTimestampMs()
@@ -490,13 +501,21 @@ roomSpotIn = function(x, y, ok, r)
                 tried = tried + 1
                 if (counts[key] or 0) >= Nests.roomCapacity(room) * limit then
                     full = full + 1
-                elseif badRooms[key] and now < badRooms[key] then
-                    blocked = blocked + 1
-                    Nests.stats.badRoomSkips = Nests.stats.badRoomSkips + 1
+                elseif badRooms[key] and now < badRooms[key].untilMs then
+                    -- skipped for the reason it failed last time (test 21: rooms not loaded yet were
+                    -- reported to the next zombies as "no free square")
+                    if badRooms[key].why == "blocked" then
+                        blocked = blocked + 1
+                        Nests.stats.badRoomSkips = Nests.stats.badRoomSkips + 1
+                    else
+                        unloaded = unloaded + 1
+                    end
                 else
                     local sq, why = freeSquareIn(room)
                     if not sq then
-                        badRooms[key] = now + (why == "blocked" and Nests.BAD_ROOM_MS or Nests.UNLOADED_ROOM_MS)
+                        local blockedNow = why == "blocked"
+                        badRooms[key] = { untilMs = now + (blockedNow and Nests.BAD_ROOM_MS or Nests.UNLOADED_ROOM_MS),
+                            why = blockedNow and "blocked" or "unloaded" }
                         if why == "blocked" then blocked = blocked + 1 else unloaded = unloaded + 1 end
                     elseif not ok(sq) then
                         seen = seen + 1
@@ -512,7 +531,7 @@ roomSpotIn = function(x, y, ok, r)
         end
     end
     return nil, string.format("%d buildings, %d room tries: not loaded %d, no free square %d, full %d, in sight %d, refused by another mod %d",
-        math.min(Nests.PLACE_BUILDINGS, #list), tried, unloaded, blocked, full, seen, refused)
+        math.min(Nests.PLACE_BUILDINGS, #list), tried, unloaded, blocked, full, seen, refused), #list
 end
 
 local function streetTile(x, y, rmin, rmax, awayX, awayY, ok)

@@ -397,6 +397,7 @@ end
 
 function Test.run(kind)
     if Test.running then
+        H.info("test", "self-test " .. tostring(kind) .. " NOT started: another self-test is still running, click again after its RESULT line")
         say("Self-test is already running")
         return
     end

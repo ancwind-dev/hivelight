@@ -32,6 +32,7 @@ description=[h2]Compatibility[/h2]
 description=Hivelight changes no vanilla files and does not override vanilla functions.
 description=[list]
 description=[*] [b]Spawn Selector[/b]: supported. Zombies around the spot you pick go to their nests, and none are moved where Spawn Selector clears them.
+description=[*] [b]Chad Optimizer[/b]: works together, checked with its zombie and sound optimizations on.
 description=[*] Other mod authors can use a small, stable API: read the day/night phase, keep their own zombies or buildings out, add their own places to sleep, wake or put zombies to sleep. The API is described at the top of media/lua/shared/Hivelight/API.lua, or ask in the comments.
 description=[/list]
 description=

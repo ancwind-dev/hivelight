@@ -33,7 +33,7 @@
     "Sandbox_Hivelight_SleepDepth_option1": "Light",
     "Sandbox_Hivelight_SleepDepth_option2": "Normal",
     "Sandbox_Hivelight_SleepDepth_option3": "Deep",
-    "Sandbox_Hivelight_SitToSleep": "Sleepers sitting against walls (%)",
+    "Sandbox_Hivelight_SitToSleep": "Sleepers sitting against walls, percent",
     "Sandbox_Hivelight_SitToSleep_tooltip": "Share of zombies asleep indoors that sit down against a wall instead of standing. 0: all stand.",
     "Sandbox_Hivelight_DebugLog": "Debug log",
     "Sandbox_Hivelight_DebugLog_tooltip": "Write detailed Hivelight messages to console.txt. For testing and bug reports."

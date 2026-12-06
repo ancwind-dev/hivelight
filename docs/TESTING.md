@@ -101,6 +101,7 @@ Chad Optimizer включается со второго запуска посл�
 - Днём бандиты ведут себя как без Hivelight: не засыпают, не просыпаются от выстрелов как «спящие» (в логе нет `WOKE` с их номерами), не переносятся в дома. Зомби вокруг них спят как обычно.
 - «Zombie: report» на бандите: `managed by Hivelight false`.
 - Если зомби стал бандитом по пути в гнездо, в логе `let go: another mod keeps this zombie now`.
+- Тест 23: Bandits снимал флаг сна со всех стоящих спящих. После исправления в `[summary]` `asleep (useless)` примерно как без Bandits (не только сидящие), `woken outside Hivelight` редко, а с отладкой раз в 10 игровых минут строка `Bandits cleared the sleep flag of our sleepers, set again N times`. Строка `asleep: flag cleared by another mod, set again` в `brain:` значит, что флаг вернула запасная проверка: в малых количествах это нормально.
 
 ## Project A-Life (0.7.0)
 

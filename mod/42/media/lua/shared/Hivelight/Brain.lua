@@ -312,13 +312,23 @@ function Brain.think(zombie, phase)
         H.trace("brain", "adopting a zombie loaded asleep " .. (indoors(zombie) and "indoors" or "outdoors") .. " | " .. H.describe(zombie))
     end
     -- Our sleeper, but the flag is off and we did not do it (standUpFirst clears it on purpose): another
-    -- mod woke it (Project A-Life: a zombie that notices an NPC is woken to attack it). Without this it
-    -- stayed "sleep" in our data, awake, and never went back to a nest that day. Handled like a stage 2
-    -- wake: awake WOKEN_MS and while it chases, then back to a nest.
+    -- mod cleared it (Project A-Life: a zombie that notices an NPC is woken to attack it). Without this it
+    -- stayed "sleep" in our data, awake, and never went back to a nest that day. If it chases or walks
+    -- somewhere, it is handled like a stage 2 wake: awake WOKEN_MS and while it chases, then back to a nest.
+    -- Only a zombie that goes after something is woken. One that just stands there sleeps on: Bandits clears
+    -- the flag of every ordinary zombie on each update (test 23: 2199 sleepers "woken" in 10 minutes, the
+    -- streets filled up by morning; Compat/Bandits puts it back at once, this catches what slips through).
     if d.state == "sleep" and not zombie:isUseless() and not d.standUntil then
-        count("woken outside Hivelight (another mod)")
-        H.debug("brain", "asleep in our data but awake: woken outside Hivelight | " .. H.describe(zombie))
-        Zombies.wake(zombie, "woken outside Hivelight (another mod)", "outside")
+        local st = tostring(zombie:getCurrentStateName())
+        if zombie:getTarget() or string.find(st, "Lunge") or string.find(st, "Attack") or string.find(st, "PathFind")
+            or string.find(st, "WalkToward") or string.find(st, "Thump") then
+            count("woken outside Hivelight (another mod)")
+            H.debug("brain", "asleep in our data but awake and busy (" .. st .. "): woken outside Hivelight | " .. H.describe(zombie))
+            Zombies.wake(zombie, "woken outside Hivelight (another mod)", "outside")
+        else
+            zombie:setUseless(true)
+            count("asleep: flag cleared by another mod, set again")
+        end
     end
     -- Asleep, but the game still lets a useless zombie hear: test 14 had sleepers walking to sounds and
     -- thumping windows and doors ("state sleep, useless=true, ThumpState, path=sound"). Waking up is ours

@@ -113,6 +113,12 @@ Chad Optimizer включается со второго запуска посл�
 - Ночью в домах встречаются спящие (в режиме Show zombie states они так и подписаны), от шума и фонаря они просыпаются как днём.
 - С настройкой 0 выходят все, как раньше.
 
+## Езда на машине (ещё не проверено)
+
+- Днём, на обычной скорости, включить «Show zombie states on screen» и быстро проехать через город (Мулдро, Риверсайд) 1–2 минуты, потом медленнее.
+- В логе смотреть: `[street]` (зомби на улице днём у игрока), строки `to nest on foot, a player can see it`, `ticks over the time budget` в `brain:`, `[perf]`.
+- Хорошо: на улицах впереди почти нет стоящих зомби, отдельные дальние идут в дома.
+
 ## Project A-Life (0.7.0)
 
 - В логе при загрузке `[compat] enabled: ProjectALife`. После загрузки сохранения строка `Project A-Life: its hordes wake Hivelight sleepers only for an NPC within 4 tiles (8 in the same building)`.

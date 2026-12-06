@@ -14,10 +14,21 @@
 --     the sitting ones slept on, and the streets filled up in daytime.
 -- So Hivelight leaves every zombie alone that Bandits knows as a bandit (API.addZombieFilter). A zombie
 -- that becomes a bandit while Hivelight walks it is let go (Zombies homing loop re-checks the filter).
--- And our own OnZombieUpdate handler, added after Bandits' (at OnGameBoot, Bandits adds its handler when
--- its file loads), puts the flag back on our sleepers in the same update. OnZombieUpdate runs after the
--- zombie's own update, so the zombie never runs a frame awake. Brain catches what slips through
--- (a sleeper with the flag off that stands still is put back to sleep, one that chases is woken).
+-- And the flag is put back on our sleepers before their next update. OnZombieUpdate runs after the
+-- zombie's own update; our handler puts it back if it runs after Bandits'. Test 24: it often runs before
+-- (Chad Optimizer's dispatcher keeps its own handler order), 17 000 restores per 10 game minutes and
+-- still 10 000 a minute caught by Brain. So every sleeper seen asleep in our handler is checked again in
+-- OnTick, which the game runs after all zombies are updated (IngameState: IsoWorld.update, then
+-- onTick). Brain catches the rest (a sleeper with the flag off that stands still is put back to
+-- sleep, one that chases is woken).
+-- Test 26: not enough. Between Bandits' handler and OnTick other objects update in the same frame: the
+-- player spots zombies (IsoZombie.spottedNew skips useless ones), so sleepers 10 tiles away indoors got
+-- the player as their target and were woken (17 in 5 minutes). So Bandits must not touch our sleepers
+-- at all: OnBanditUpdate returns at once for a ragdoll (BanditCompatibility.IsRagdoll, looked up on
+-- every call, used nowhere else in Bandits 42.22). We wrap it: true for our sleepers. Bandits then skips
+-- them as it skips ragdolls; it still sees them in its own zombie cache (BanditZombie uses
+-- IsReanimatedForGrappleOnly), so bandits fight sleeping zombies as before. The restore above stays as
+-- a fallback: its count shows whether the wrap works (about 0 when it does).
 
 require "Hivelight/Compat"
 local H = Hivelight
@@ -42,24 +53,71 @@ local function isBandit(zombie)
     return inClusters(zombie)
 end
 
--- Our sleepers whose flag Bandits cleared: put it back. was[zombie] is the flag as this handler last
--- left it, so our data is read only when the flag went from on to off since the last update.
+-- Our sleepers whose flag Bandits cleared: put it back. was[zombie]: the flag was on when we last saw it.
+-- Our data is read only for a zombie whose flag went from on to off.
 local was, restored = {}, 0
+local seen, nSeen = {}, 0       -- zombies seen asleep in OnZombieUpdate this frame, checked again in OnTick
+
+local function restore(zombie)
+    local d = zombie:getModData().Hivelight
+    -- Hivelight wakes and walks a zombie by setting its state first; standUpFirst clears the flag on purpose
+    if type(d) ~= "table" or d.state ~= "sleep" or d.standUntil then return end
+    if zombie:isDead() or zombie:getTarget() or zombie:getVariableBoolean("Bandit") then return end
+    zombie:setUseless(true)
+    was[zombie] = true
+    restored = restored + 1
+end
+
 local function keepAsleep(zombie)
-    local useless = zombie:isUseless()
-    if useless then
-        if not was[zombie] then was[zombie] = true end
+    if zombie:isUseless() then
+        was[zombie] = true
+        nSeen = nSeen + 1
+        seen[nSeen] = zombie
         return
     end
     if not was[zombie] then return end
     was[zombie] = nil
+    restore(zombie)
+end
+
+local function afterUpdates()
+    for i = 1, nSeen do
+        local zombie = seen[i]
+        seen[i] = nil
+        if was[zombie] and not zombie:isUseless() then
+            was[zombie] = nil
+            restore(zombie)
+        end
+    end
+    nSeen = 0
+end
+
+-- Our sleeper: useless, asleep in our data, not standing up on purpose, not a bandit
+local function ourSleeper(zombie)
+    if not zombie:isUseless() then return false end
     local d = zombie:getModData().Hivelight
-    -- Hivelight wakes and walks a zombie by setting its state first; standUpFirst clears the flag on purpose
-    if type(d) ~= "table" or d.state ~= "sleep" or d.standUntil or zombie:isDead() or zombie:getTarget() then return end
-    if not H.Brain or not H.Brain.isManaged(zombie) then return end
-    zombie:setUseless(true)
-    was[zombie] = true
-    restored = restored + 1
+    return type(d) == "table" and d.state == "sleep" and not d.standUntil and not zombie:getVariableBoolean("Bandit")
+end
+
+local skipped = 0
+local function wrapRagdoll()
+    local BC = BanditCompatibility
+    if type(BC) ~= "table" or type(BC.IsRagdoll) ~= "function" then
+        H.warn("compat", "Bandits: BanditCompatibility.IsRagdoll not found (Bandits changed?): Bandits will clear the sleep flag of our sleepers, the fallback puts it back")
+        return
+    end
+    if BC.HivelightWrapped then return end
+    local isRagdoll = BC.IsRagdoll
+    BC.IsRagdoll = function(zombie)
+        local ok, ours = pcall(ourSleeper, zombie)
+        if ok and ours then
+            skipped = skipped + 1
+            return true
+        end
+        return isRagdoll(zombie)
+    end
+    BC.HivelightWrapped = true
+    H.info("compat", "Bandits: its zombie update skips Hivelight sleepers (BanditCompatibility.IsRagdoll wrapped)")
 end
 
 H.Compat.define({
@@ -68,12 +126,13 @@ H.Compat.define({
     init = function(API)
         API.addZombieFilter("Bandits", function(zombie) return not isBandit(zombie) end)
         if not isServer() then
+            H.try("compat Bandits wrap", wrapRagdoll)
             Events.OnZombieUpdate.Add(keepAsleep)
+            Events.OnTick.Add(H.Perf.wrap("compat Bandits", afterUpdates))
             Events.EveryTenMinutes.Add(function()
-                if restored > 0 then
-                    H.debug("compat", "Bandits cleared the sleep flag of our sleepers, set again " .. restored .. " times")
-                    restored = 0
-                end
+                H.debug("compat", string.format("Bandits: updates skipped for our sleepers %d; sleep flag cleared anyway and set again %d (should be about 0)",
+                    skipped, restored))
+                skipped, restored = 0, 0
             end)
         end
     end,

@@ -318,12 +318,14 @@ function Brain.think(zombie, phase)
     -- Only a zombie that goes after something is woken. One that just stands there sleeps on: Bandits clears
     -- the flag of every ordinary zombie on each update (test 23: 2199 sleepers "woken" in 10 minutes, the
     -- streets filled up by morning; Compat/Bandits puts it back at once, this catches what slips through).
+    -- Walking or thumping without a target is a sleeper that heard a sound (the game lets a useless zombie
+    -- hear, see the guard below): test 25 woke 84 of them "outside" (path=sound), Bandits had cleared the
+    -- flag in the same frame. They are put back to sleep and stopped, as the guard below does.
     if d.state == "sleep" and not zombie:isUseless() and not d.standUntil then
         local st = tostring(zombie:getCurrentStateName())
-        if zombie:getTarget() or string.find(st, "Lunge") or string.find(st, "Attack") or string.find(st, "PathFind")
-            or string.find(st, "WalkToward") or string.find(st, "Thump") then
+        if zombie:getTarget() or string.find(st, "Lunge") or string.find(st, "Attack") then
             count("woken outside Hivelight (another mod)")
-            H.debug("brain", "asleep in our data but awake and busy (" .. st .. "): woken outside Hivelight | " .. H.describe(zombie))
+            H.debug("brain", "asleep in our data but awake and after someone (" .. st .. "): woken outside Hivelight | " .. H.describe(zombie))
             Zombies.wake(zombie, "woken outside Hivelight (another mod)", "outside")
         else
             zombie:setUseless(true)

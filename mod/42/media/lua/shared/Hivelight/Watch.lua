@@ -100,7 +100,7 @@ local function summary()
     -- the ones the player disturbed. Each one is logged once with its reason (the author does not always
     -- report what they saw).
     local street, streetSeen, why, lines, extra = 0, 0, {}, 0, 0
-    local sitting = 0
+    local sitting, others = 0, 0
     -- zombies sharing a tile (test 15: the author saw two standing or sitting on one tile)
     local tiles, stacked, stackedAsleep, stackSamples = {}, 0, 0, {}
     if H.Zombies then
@@ -108,63 +108,68 @@ local function summary()
     end
     for i = 0, total - 1 do
         local z = list:get(i)
-        local mine = H.Zombies and H.Zombies.isOwnedHere(z)
-        if mine then ours = ours + 1 end
-        if z:isUseless() then asleep = asleep + 1 end
-        if isServer() and z:getOwnerPlayer() then owned = owned + 1 end
-        local d = z:getModData().Hivelight
-        if d and mine then states[d.state] = (states[d.state] or 0) + 1 end
-        -- thumping in daytime: who, where, why (test 13: a zombie inside a building broke an inner door)
-        if daytime and d and string.find(tostring(z:getCurrentStateName()), "Thump") then
-            if not d.thumpLogged then
-                d.thumpLogged = true
-                local sq = z:getCurrentSquare()
-                local t = z:getThumpTarget()
-                H.info("thump", "THUMPING in daytime: " .. ((sq and sq:getBuilding()) and "INSIDE a building" or "outdoors")
-                    .. ", state " .. tostring(d.state) .. (d.woken and (", woken by " .. tostring(d.woken)) or "")
-                    .. (H.Zombies and H.Zombies.homing[z] and ", walking (Hivelight)" or "")
-                    .. ", thumps " .. (t and tostring(t):gsub("@%x+", "") or "?")
-                    .. string.format(", player %.0f tiles", H.nearestPlayerDist(z:getX(), z:getY())) .. " | " .. H.describe(z))
-            end
-        elseif d then
-            d.thumpLogged = nil
-        end
-        if z:isUseless() and H.Zombies and H.Zombies.isSitting(z) then sitting = sitting + 1 end
-        local zsq = z:getCurrentSquare()
-        if zsq and not z:isDead() then
-            local key = zsq:getX() .. "," .. zsq:getY() .. "," .. zsq:getZ()
-            local first = tiles[key]
-            if first == nil then
-                tiles[key] = z
-            else
-                stacked = stacked + 1
-                if z:isUseless() and (first == true or first:isUseless()) then stackedAsleep = stackedAsleep + 1 end
-                if first ~= true and z:isUseless() and first:isUseless() and #stackSamples < 3 then
-                    stackSamples[#stackSamples + 1] = key .. " " .. ((zsq:getBuilding()) and "in" or "out") .. ": "
-                        .. H.zid(first) .. " (" .. tostring(first:getModData().Hivelight and first:getModData().Hivelight.state)
-                        .. (H.Zombies and H.Zombies.isSitting(first) and ", sitting" or "") .. ") + " .. H.zid(z) .. " ("
-                        .. tostring(d and d.state) .. (H.Zombies and H.Zombies.isSitting(z) and ", sitting" or "") .. ")"
+        -- NPCs of other mods (Bandits...) are zombies to the game: not counted as sleepers or street zombies
+        if H.Brain and not z:isDead() and not H.Brain.isManaged(z) then
+            others = others + 1
+        else
+            local mine = H.Zombies and H.Zombies.isOwnedHere(z)
+            if mine then ours = ours + 1 end
+            if z:isUseless() then asleep = asleep + 1 end
+            if isServer() and z:getOwnerPlayer() then owned = owned + 1 end
+            local d = z:getModData().Hivelight
+            if d and mine then states[d.state] = (states[d.state] or 0) + 1 end
+            -- thumping in daytime: who, where, why (test 13: a zombie inside a building broke an inner door)
+            if daytime and d and string.find(tostring(z:getCurrentStateName()), "Thump") then
+                if not d.thumpLogged then
+                    d.thumpLogged = true
+                    local sq = z:getCurrentSquare()
+                    local t = z:getThumpTarget()
+                    H.info("thump", "THUMPING in daytime: " .. ((sq and sq:getBuilding()) and "INSIDE a building" or "outdoors")
+                        .. ", state " .. tostring(d.state) .. (d.woken and (", woken by " .. tostring(d.woken)) or "")
+                        .. (H.Zombies and H.Zombies.homing[z] and ", walking (Hivelight)" or "")
+                        .. ", thumps " .. (t and tostring(t):gsub("@%x+", "") or "?")
+                        .. string.format(", player %.0f tiles", H.nearestPlayerDist(z:getX(), z:getY())) .. " | " .. H.describe(z))
                 end
-                tiles[key] = true
+            elseif d then
+                d.thumpLogged = nil
             end
-        end
-        if daytime and not z:isUseless() and not z:isDead() then
-            local sq = z:getCurrentSquare()
-            if sq and not sq:getBuilding() and H.nearestPlayerDist(z:getX(), z:getY()) <= STREET_RADIUS then
-                street = street + 1
-                local seen = H.seenByLocalPlayer(sq)
-                if seen then streetSeen = streetSeen + 1 end
-                local reason = streetReason(z, d)
-                why[reason] = (why[reason] or 0) + 1
-                if H.Story then H.Story.noteStreet(z, reason) end
-                if d and not d.streetLogged then
-                    d.streetLogged = true
-                    if lines < STREET_LINES then
-                        lines = lines + 1
-                        H.info("street", "awake on the street near the player in daytime (" .. reason .. (seen and ", SEEN" or "")
-                            .. string.format(", player %.0f tiles", H.nearestPlayerDist(z:getX(), z:getY())) .. ") | " .. H.describe(z))
-                    else
-                        extra = extra + 1
+            if z:isUseless() and H.Zombies and H.Zombies.isSitting(z) then sitting = sitting + 1 end
+            local zsq = z:getCurrentSquare()
+            if zsq and not z:isDead() then
+                local key = zsq:getX() .. "," .. zsq:getY() .. "," .. zsq:getZ()
+                local first = tiles[key]
+                if first == nil then
+                    tiles[key] = z
+                else
+                    stacked = stacked + 1
+                    if z:isUseless() and (first == true or first:isUseless()) then stackedAsleep = stackedAsleep + 1 end
+                    if first ~= true and z:isUseless() and first:isUseless() and #stackSamples < 3 then
+                        stackSamples[#stackSamples + 1] = key .. " " .. ((zsq:getBuilding()) and "in" or "out") .. ": "
+                            .. H.zid(first) .. " (" .. tostring(first:getModData().Hivelight and first:getModData().Hivelight.state)
+                            .. (H.Zombies and H.Zombies.isSitting(first) and ", sitting" or "") .. ") + " .. H.zid(z) .. " ("
+                            .. tostring(d and d.state) .. (H.Zombies and H.Zombies.isSitting(z) and ", sitting" or "") .. ")"
+                    end
+                    tiles[key] = true
+                end
+            end
+            if daytime and not z:isUseless() and not z:isDead() then
+                local sq = z:getCurrentSquare()
+                if sq and not sq:getBuilding() and H.nearestPlayerDist(z:getX(), z:getY()) <= STREET_RADIUS then
+                    street = street + 1
+                    local seen = H.seenByLocalPlayer(sq)
+                    if seen then streetSeen = streetSeen + 1 end
+                    local reason = streetReason(z, d)
+                    why[reason] = (why[reason] or 0) + 1
+                    if H.Story then H.Story.noteStreet(z, reason) end
+                    if d and not d.streetLogged then
+                        d.streetLogged = true
+                        if lines < STREET_LINES then
+                            lines = lines + 1
+                            H.info("street", "awake on the street near the player in daytime (" .. reason .. (seen and ", SEEN" or "")
+                                .. string.format(", player %.0f tiles", H.nearestPlayerDist(z:getX(), z:getY())) .. ") | " .. H.describe(z))
+                        else
+                            extra = extra + 1
+                        end
                     end
                 end
             end
@@ -191,6 +196,7 @@ local function summary()
     H.debug("summary", "phase " .. tostring(phase) .. " | zombies loaded " .. total
         .. (isServer() and (", with owner " .. owned) or (", decided here " .. ours))
         .. ", asleep (useless) " .. asleep .. " (sitting " .. sitting .. "), walking " .. homing
+        .. (others > 0 and (", not ours (another mod's) " .. others) or "")
         .. " | states: " .. (#stateText > 0 and table.concat(stateText, ", ") or "none")
         .. streetText
         .. (H.Brain and (" | brain" .. (H.Brain.paused and " PAUSED" or "") .. ": " .. H.Brain.takeStats()) or "")

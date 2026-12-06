@@ -311,6 +311,15 @@ function Brain.think(zombie, phase)
         end
         H.trace("brain", "adopting a zombie loaded asleep " .. (indoors(zombie) and "indoors" or "outdoors") .. " | " .. H.describe(zombie))
     end
+    -- Our sleeper, but the flag is off and we did not do it (standUpFirst clears it on purpose): another
+    -- mod woke it (Project A-Life: a zombie that notices an NPC is woken to attack it). Without this it
+    -- stayed "sleep" in our data, awake, and never went back to a nest that day. Handled like a stage 2
+    -- wake: awake WOKEN_MS and while it chases, then back to a nest.
+    if d.state == "sleep" and not zombie:isUseless() and not d.standUntil then
+        count("woken outside Hivelight (another mod)")
+        H.debug("brain", "asleep in our data but awake: woken outside Hivelight | " .. H.describe(zombie))
+        Zombies.wake(zombie, "woken outside Hivelight (another mod)", "outside")
+    end
     -- Asleep, but the game still lets a useless zombie hear: test 14 had sleepers walking to sounds and
     -- thumping windows and doors ("state sleep, useless=true, ThumpState, path=sound"). Waking up is ours
     -- to decide (Wake.lua): stop it where it is.

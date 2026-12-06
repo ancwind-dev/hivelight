@@ -94,6 +94,23 @@ Chad Optimizer включается со второго запуска посл�
 - Днём на загородной дороге, где ближе 60 клеток домов нет, зомби вне поля зрения не стоят на дороге, а переносятся в дом подальше. В логе `[place] … INTO NEST … (searched up to 120 tiles)`, расстояние в скобках больше 60 клеток.
 - Если и в 120 клетках дома нет, в причине `no room to move into` есть часть `within 120: …`.
 
+## Bandits (0.7.0)
+
+- В логе при загрузке `[compat] enabled: Bandits`.
+- Меню Hivelight → «Show zombie states on screen» рядом с бандитами: над ними «not ours» (зелёным), в панели счётчик `not ours`. В `[summary]` строка `not ours (another mod's) N`.
+- Днём бандиты ведут себя как без Hivelight: не засыпают, не просыпаются от выстрелов как «спящие» (в логе нет `WOKE` с их номерами), не переносятся в дома. Зомби вокруг них спят как обычно.
+- «Zombie: report» на бандите: `managed by Hivelight false`.
+- Если зомби стал бандитом по пути в гнездо, в логе `let go: another mod keeps this zombie now`.
+
+## Project A-Life (0.7.0)
+
+- В логе при загрузке `[compat] enabled: ProjectALife`. После загрузки сохранения строка `Project A-Life: its hordes wake Hivelight sleepers only for an NPC within 4 tiles (8 in the same building)`.
+- В режиме отображения состояний (Show zombie states) над NPC подписано «not ours». В «Zombie: report» на NPC: `managed by Hivelight false`. NPC не засыпают и не переносятся в дома.
+- Днём NPC проходит по улице мимо дома со спящими: они не встают. Если NPC заходит в дом со спящими, в логе `A-Life NPC close (... tiles, same building)`, потом зомби нападают на NPC.
+- Перестрелка NPC будит спящих как обычный выстрел (`WOKE (noise ...)`).
+- Если A-Life разбудил спящего по-другому, в логе `woken outside Hivelight (another mod)`. Позже этот зомби возвращается в гнездо.
+- С отладкой раз в 10 игровых минут строка `Project A-Life: horde thinks skipped for sleepers N, let through (NPC close) M, NPCs seen K`.
+
 ## Где лог
 
 С отладкой (`-debug` или «Отладочный лог»): `C:\Users\<имя>\Zomboid\Lua\Hivelight_sp_<число>.log`, новый файл на каждую игровую сессию. Без отладки (с 0.7.0): `Hivelight_sp.log`, перезаписывается каждую сессию, туда пишутся только `INFO` и `WARN`. Claude читает его сам, присылать не нужно. Путь к файлу также показан в меню Hivelight.

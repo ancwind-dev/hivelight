@@ -151,7 +151,7 @@ local function scene()
         for i = 0, list:size() - 1 do
             local z = list:get(i)
             local dist = math.sqrt((z:getX() - px) ^ 2 + (z:getY() - py) ^ 2)
-            if dist <= Story.AROUND and not z:isDead() then
+            if dist <= Story.AROUND and not z:isDead() and (not H.Brain or H.Brain.isManaged(z)) then
                 total = total + 1
                 local sq = z:getCurrentSquare()
                 local where = (sq and sq:getBuilding()) and "in" or "out"
@@ -232,9 +232,13 @@ local function chapterStart(phase, source)
         n = list:size()
         for i = 0, n - 1 do
             local z = list:get(i)
-            if z:isUseless() then asleep = asleep + 1 end
-            local sq = z:getCurrentSquare()
-            if sq and sq:getBuilding() then indoorsN = indoorsN + 1 end
+            if not H.Brain or H.Brain.isManaged(z) then
+                if z:isUseless() then asleep = asleep + 1 end
+                local sq = z:getCurrentSquare()
+                if sq and sq:getBuilding() then indoorsN = indoorsN + 1 end
+            else
+                n = n - 1
+            end
         end
     end
     H.info("chapter", string.format("==== %s BEGINS at %s (%s) ==== zombies loaded %d: asleep %d, indoors %d, outdoors %d",

@@ -428,6 +428,12 @@ local function updateHoming()
             H.info("homing", H.zid(zombie) .. " cancelled (dead or unloaded)")
             Zombies.storyEnd(zombie, zombie:isDead() and "DIED" or "UNLOADED while walking")
             Zombies.homing[zombie] = nil
+        elseif H.Brain and not H.Brain.isManaged(zombie) then
+            -- another mod took it over while it walked (Bandits makes bandits out of zombies): let go,
+            -- without touching it (its sleep flag and path are that mod's now)
+            H.info("homing", H.zid(zombie) .. " let go: another mod keeps this zombie now")
+            Zombies.storyEnd(zombie, "TAKEN by another mod")
+            Zombies.homing[zombie] = nil
         else
             local leg = h.plan.legs[h.leg]
             local dist = distTo(zombie, leg)

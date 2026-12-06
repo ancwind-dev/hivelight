@@ -186,7 +186,12 @@ H.ARRIVAL_MS = 20000
 function H.arrive(player, why, ms)
     if not player then return end
     local untilMs = getTimestampMs() + (ms or H.ARRIVAL_MS)
-    if (H.arriving[player] or 0) < untilMs then H.arriving[player] = untilMs end
+    if (H.arriving[player] or 0) >= untilMs then
+        -- already arriving for longer (test 22: Spawn Selector said 30 s, our teleport check then 20 s)
+        H.debug("arrival", tostring(player:getUsername()) .. " arrival again (" .. tostring(why) .. "): the longer window stays")
+        return
+    end
+    H.arriving[player] = untilMs
     H.info("arrival", tostring(player:getUsername()) .. string.format(" arrived at %.0f,%.0f,%d (%s): for %.0f s zombies around may be moved in their sight",
         player:getX(), player:getY(), math.floor(player:getZ()), tostring(why), (ms or H.ARRIVAL_MS) / 1000))
 end

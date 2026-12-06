@@ -57,7 +57,7 @@ local function pick()
     local list = cell:getZombieList()
     for i = 0, list:size() - 1 do
         local z = list:get(i)
-        if not z:isDead() then
+        if not z:isDead() and H.Brain.isManaged(z) then
             local d = dist(z:getX(), z:getY(), player:getX(), player:getY())
             if d <= Test.RADIUS then found[#found + 1] = { z = z, d = d } end
         end

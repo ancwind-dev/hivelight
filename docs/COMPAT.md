@@ -103,6 +103,8 @@ end)
 | Мод | Файл | Что делает |
 |---|---|---|
 | Spawn Selector (Workshop 3772052709, `SpawnSelector`, проверено на 1.1.0) | `client/Hivelight/Compat/SpawnSelector.lua` | Появление в выбранной точке считается новым началом для этого игрока: 30 с зомби вокруг переносятся в дома даже у него на виду. Spawn Selector сам удаляет зомби в 20 клетках от точки появления (15 с) и в 30 клетках от точки ожидания. Туда мы зомби не переносим, иначе их просто удалят |
+| Bandits V2 (Workshop 3836431352, `Bandits2`, файлы 42.22) | `shared/Hivelight/Compat/Bandits.lua` | Бандиты для игры — зомби, и Bandits сам ставит им `setUseless`. Модуль через `addZombieFilter` исключает всех, кого Bandits знает как бандита (мозг в `modData.brain`, переменная `Bandit`, данные кластеров, наряды `Naked*`). Зомби, ставший бандитом во время пути в гнездо, отпускается |
+| Project A-Life (Workshop 3803984183, `ProjectALifeNPCs`, 1.5.4) | `shared/Hivelight/Compat/ProjectALife.lua` | NPC для игры — зомби-«оболочки», A-Life сам ставит им `setUseless`. Через `addZombieFilter` модуль исключает всех, кого `ProjectALife.Interop.isNpc` считает NPC. Орды A-Life (`HordeRelations.think`) будят спящих Hivelight, только если NPC рядом: 4 клетки, а в том же здании 8. Будит их при этом сам Hivelight, с причиной в логе |
 | Chad Optimizer (Workshop 3850632691, `ChadOptimizer`, проверено на payload 49) | `shared/Hivelight/Compat/ChadOptimizer.lua` | Конфликтов по коду нет (разбор в `RESEARCH.md`). Модуль только пишет в лог, какие переключатели Chad, влияющие на зомби, звук, видимость и Lua-события, включены при этом запуске и какие его Lua-части работают |
 
 ## Внутренние события (для справки)

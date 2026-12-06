@@ -58,7 +58,8 @@ end
 
 function Debug.report(zombie)
     H.info("menu", "clicked: report | " .. H.describe(zombie) .. " | decided here " .. tostring(Zombies.isOwnedHere(zombie))
-        .. ", hivelight state " .. tostring(Zombies.data(zombie).state))
+        .. ", hivelight state " .. tostring(Zombies.data(zombie).state)
+        .. ", managed by Hivelight " .. tostring(H.Brain.isManaged(zombie)) .. " (false: another mod keeps it, e.g. a bandit)")
     Watch.add(zombie, "report")
     say(H.zid(zombie) .. ": useless=" .. tostring(zombie:isUseless())
         .. ", " .. tostring(zombie:getRealState()))
@@ -286,10 +287,12 @@ end)
 local COLORS = {
     asleep = { 0.45, 0.65, 1.0 }, walking = { 1.0, 0.9, 0.3 }, woken = { 1.0, 0.55, 0.15 },
     chasing = { 1.0, 0.25, 0.25 }, roam = { 0.7, 0.7, 0.7 }, awake = { 1.0, 1.0, 1.0 },
+    other = { 0.6, 1.0, 0.6 },      -- another mod's zombie (a bandit): Hivelight does not touch it
 }
 
 local function label(z, now)
     local d = z:getModData().Hivelight
+    if not H.Brain.isManaged(z) then return "not ours", "other" end
     if z:getTarget() then return "CHASE", "chasing" end
     if z:isUseless() then return Zombies.isSitting(z) and "zzz (sits)" or "zzz", "asleep" end
     local h = Zombies.homing[z]
@@ -311,7 +314,7 @@ local function build()
     if not p then return end
     local now = getTimestampMs()
     local list = getCell():getZombieList()
-    local counts = { asleep = 0, walking = 0, woken = 0, chasing = 0, roam = 0, awake = 0 }
+    local counts = { asleep = 0, walking = 0, woken = 0, chasing = 0, roam = 0, awake = 0, other = 0 }
     local sitting, r2 = 0, Debug.OVERLAY_TILES ^ 2
     for i = 0, list:size() - 1 do
         local z = list:get(i)
@@ -328,8 +331,8 @@ local function build()
     panel[1] = string.format("Hivelight %s | phase %s%s | %02d:%02d | speed %s%s", H.VERSION, tostring(State.get()),
         State.forced and " (forced)" or "", gt:getHour(), gt:getMinutes(), tostring(getGameSpeed()),
         H.Brain.paused and " | AUTOMATION OFF" or "")
-    panel[2] = string.format("loaded %d: asleep %d (sit %d), walking %d, woken %d, chasing %d, roam %d, other awake %d",
-        list:size(), counts.asleep, sitting, counts.walking, counts.woken, counts.chasing, counts.roam, counts.awake)
+    panel[2] = string.format("loaded %d: asleep %d (sit %d), walking %d, woken %d, chasing %d, roam %d, other awake %d, not ours %d",
+        list:size(), counts.asleep, sitting, counts.walking, counts.woken, counts.chasing, counts.roam, counts.awake, counts.other)
     panel[3] = H.Perf.lastMs and string.format("mod cost %.2f ms/tick (last 10 s)", H.Perf.lastMs)
         or "mod cost: shown when the debug log is on"
     local extra = {}

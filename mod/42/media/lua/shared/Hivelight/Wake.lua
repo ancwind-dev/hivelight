@@ -145,6 +145,8 @@ Events.OnWorldSound.Add(H.Perf.wrap("wake noise", onSound))
 
 Events.OnHitZombie.Add(function(zombie, attacker)
     if not zombie or not zombie:isUseless() or not Config.get("Enabled") or not Config.get("WakeOnAttack") then return end
+    -- not another mod's (test 28: a Bandits bandit, useless as Bandits keeps far bandits, was "woken" 7 times)
+    if not Brain.isManaged(zombie) then return end
     local who = instanceof(attacker, "IsoPlayer") and ("player " .. tostring(attacker:getUsername())) or tostring(attacker)
     if Zombies.isOwnedHere(zombie) then
         H.try("Wake.attacked", function()

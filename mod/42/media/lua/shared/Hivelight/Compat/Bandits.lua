@@ -29,6 +29,11 @@
 -- them as it skips ragdolls; it still sees them in its own zombie cache (BanditZombie uses
 -- IsReanimatedForGrappleOnly), so bandits fight sleeping zombies as before. The restore above stays as
 -- a fallback: its count shows whether the wrap works (about 0 when it does).
+-- Test 28: the wrap kept a freshly spawned bandit from ever becoming one. Its body carried our "sleep"
+-- data (the game reuses zombie objects) and had no "Bandit" variable yet, so the wrap said "ours",
+-- OnBanditUpdate returned before Banditize, and the variable never came. It stood useless, zombies bit
+-- it, Hivelight "woke" it 7 times. So the wrap and the restore check everything isBandit checks
+-- (Naked* outfit, cluster data), not only the variable.
 
 require "Hivelight/Compat"
 local H = Hivelight
@@ -62,7 +67,7 @@ local function restore(zombie)
     local d = zombie:getModData().Hivelight
     -- Hivelight wakes and walks a zombie by setting its state first; standUpFirst clears the flag on purpose
     if type(d) ~= "table" or d.state ~= "sleep" or d.standUntil then return end
-    if zombie:isDead() or zombie:getTarget() or zombie:getVariableBoolean("Bandit") then return end
+    if zombie:isDead() or zombie:getTarget() or isBandit(zombie) then return end
     zombie:setUseless(true)
     was[zombie] = true
     restored = restored + 1
@@ -92,11 +97,11 @@ local function afterUpdates()
     nSeen = 0
 end
 
--- Our sleeper: useless, asleep in our data, not standing up on purpose, not a bandit
+-- Our sleeper: useless, asleep in our data, not standing up on purpose, not a bandit (nor about to become one)
 local function ourSleeper(zombie)
     if not zombie:isUseless() then return false end
     local d = zombie:getModData().Hivelight
-    return type(d) == "table" and d.state == "sleep" and not d.standUntil and not zombie:getVariableBoolean("Bandit")
+    return type(d) == "table" and d.state == "sleep" and not d.standUntil and not isBandit(zombie)
 end
 
 local skipped = 0

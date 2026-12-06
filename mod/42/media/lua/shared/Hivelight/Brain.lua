@@ -371,6 +371,68 @@ local function releaseSlice(list, n)
     end
 end
 
+-- Nearest first: at game start and when a player arrives somewhere, the slices go through the zombie list
+-- in its own order, ~10 moves a tick, so placing everything takes seconds. Test 28: a zombie on the street
+-- 18 tiles from the player saw them before its turn came and chased them (a chasing zombie is left alone).
+-- So zombies near players are handled first, nearest first.
+Brain.NEAR_FIRST_TILES = 50
+local nearQueue, nearAt, nearN, nearWhy = nil, 1, 0, nil
+local nearGraceDone, nearArrivals = false, setmetatable({}, { __mode = "k" })
+
+local function buildNearQueue(list, why)
+    local players = {}
+    for _, p in ipairs(H.players()) do
+        if p:getCurrentSquare() then players[#players + 1] = p end
+    end
+    if #players == 0 then return false end
+    local r2 = Brain.NEAR_FIRST_TILES * Brain.NEAR_FIRST_TILES
+    local items = {}
+    for i = 0, list:size() - 1 do
+        local z = list:get(i)
+        local best = nil
+        for _, p in ipairs(players) do
+            local dx, dy = z:getX() - p:getX(), z:getY() - p:getY()
+            local d2 = dx * dx + dy * dy
+            if d2 <= r2 and (not best or d2 < best) then best = d2 end
+        end
+        if best then items[#items + 1] = { z = z, d2 = best } end
+    end
+    table.sort(items, function(a, b) return a.d2 < b.d2 end)
+    nearQueue, nearAt, nearN, nearWhy = {}, 1, #items, why
+    for i, it in ipairs(items) do nearQueue[i] = it.z end
+    H.info("brain", string.format("nearest first (%s): %d zombies within %d tiles of players are handled before the rest",
+        why, nearN, Brain.NEAR_FIRST_TILES))
+    return true
+end
+
+local function nearFirst(list, phase, start)
+    if not nearGraceDone and inGrace(start) then
+        nearGraceDone = buildNearQueue(list, "game start")
+    end
+    for p, untilMs in pairs(H.arriving) do
+        if nearArrivals[p] ~= untilMs then
+            nearArrivals[p] = untilMs
+            buildNearQueue(list, "arrival of " .. tostring(p:getUsername()))
+        end
+    end
+    if not nearQueue then return end
+    -- fewer than PLACES_PER_TICK: each of these may take a move, the regular slice keeps one
+    local k = 0
+    while nearAt <= nearN and k < Brain.PLACES_PER_TICK - 1 do
+        local zombie = nearQueue[nearAt]
+        nearQueue[nearAt] = nil
+        nearAt, k = nearAt + 1, k + 1
+        if not zombie:isDead() and Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
+            H.try("Brain.think", Brain.think, zombie, phase)
+        end
+        if getTimestampMs() - start >= Brain.BUDGET_MS then break end
+    end
+    if nearAt > nearN then
+        H.debug("brain", "nearest first (" .. tostring(nearWhy) .. "): done")
+        nearQueue = nil
+    end
+end
+
 local function onTick()
     if Brain.paused then return end
     local start = getTimestampMs()
@@ -392,6 +454,7 @@ local function onTick()
     if n == 0 then return end
 
     local phase = State.get()
+    nearFirst(list, phase, start)
     local slice = math.min(n, math.max(Brain.SLICE_MIN, math.ceil(n / Brain.SLICE_ROUND_TICKS)))
     for i = 1, slice do
         if Brain.cursor >= n then Brain.cursor = 0 end

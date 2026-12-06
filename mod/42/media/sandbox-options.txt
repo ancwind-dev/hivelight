@@ -124,6 +124,16 @@ option Hivelight.SitToSleep
     translation = Hivelight_SitToSleep,
 }
 
+option Hivelight.StayInsideAtNight
+{
+    type = integer,
+    default = 20,
+    min = 0,
+    max = 100,
+    page = Hivelight,
+    translation = Hivelight_StayInsideAtNight,
+}
+
 option Hivelight.DebugLog
 {
     type = boolean,

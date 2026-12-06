@@ -299,6 +299,8 @@ steps.dusk = function(zs, done)
     forcePhase(Phase.DUSK)
     waitAll("dusk", zs, Test.DUSK_TIMEOUT_MS, function(z)
         local d = Zombies.data(z)
+        -- StayInsideAtNight picked it to sleep through the night
+        if d.stays and d.state == "sleep" and z:isUseless() then return true, "stays in tonight (StayInsideAtNight)" end
         if d.state ~= "roam" then return nil end
         if z:isUseless() then return false, "still useless" end
         return true, indoors(z) and "indoors" or "outdoors"

@@ -28,7 +28,7 @@ local function describeGame()
         "game speed " .. tostring(getGameSpeed()),
     }
     for _, key in ipairs({ "Enabled", "FollowSeasons", "DuskHour", "DawnHour", "TransitionMinutes", "BreakIn", "StartInNests", "InstantWhenUnseen",
-        "WakeOnNoise", "WakeOnAttack", "WakeOnPlayerNear", "WakeOnLight", "SleepDepth", "SitToSleep", "DebugLog" }) do
+        "WakeOnNoise", "WakeOnAttack", "WakeOnPlayerNear", "WakeOnLight", "SleepDepth", "SitToSleep", "StayInsideAtNight", "DebugLog" }) do
         parts[#parts + 1] = key .. "=" .. tostring(H.Config.get(key))
     end
     parts[#parts + 1] = "ZombieLore.ActiveOnly=" .. tostring(lore.ActiveOnly)

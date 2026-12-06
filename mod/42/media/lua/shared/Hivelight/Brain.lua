@@ -261,8 +261,31 @@ local function toNest(zombie, d, phase, now)
     Zombies.apply(zombie, "nest", "phase " .. phase)
 end
 
+-- StayInsideAtNight: a share of the sleepers indoors sleeps through the night (the tester: "not all of
+-- them should go out, leave some 20% in the houses"). Rolled once per zombie per night and saved with it,
+-- so a reload or a second look does not roll again. The night is named by the calendar day of its dusk
+-- (hours before noon belong to the night before).
+local function nightKey()
+    local gt = getGameTime()
+    local key = gt:getYear() * 400 + gt:getMonth() * 32 + gt:getDay()
+    if gt:getTimeOfDay() < 12 then key = key - 1 end
+    return key
+end
+
+local function staysInside(zombie, d)
+    local percent = Config.get("StayInsideAtNight") or 0
+    if percent <= 0 or d.state ~= "sleep" or not zombie:isUseless() or not indoors(zombie) then return false end
+    local key = nightKey()
+    if d.stayKey ~= key then
+        d.stayKey, d.stays = key, ZombRand(100) < percent
+        if d.stays then count("stays in tonight (StayInsideAtNight)") end
+    end
+    return d.stays == true
+end
+
 local function toStreet(zombie, d, phase, now)
     if d.state == "roam" or d.state == "leaving" then return end
+    if staysInside(zombie, d) then return end
     if d.state == "sleep" or d.state == "homing" then
         if phase == Phase.DUSK and Phase.progress(Phase.DUSK) < d.jitter then return end
     end

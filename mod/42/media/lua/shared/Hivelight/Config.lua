@@ -23,6 +23,7 @@ Config.DEFAULTS = {
     WakeOnPlayerNear = true,-- stage 2: a player right next to a sleeper may wake it
     SleepDepth = 2,         -- 1 light, 2 normal, 3 deep
     SitToSleep = 40,        -- % of zombies asleep indoors that sit down against a wall
+    StayInsideAtNight = 20, -- % of sleepers indoors that sleep through the night instead of going out
     DebugLog = false,
 }
 

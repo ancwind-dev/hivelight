@@ -106,6 +106,13 @@ Chad Optimizer включается со второго запуска посл�
 
 - Тест 28: на старте в логе `[brain] nearest first (game start): N zombies within 50 tiles of players are handled before the rest`, позже `... done`. На улице рядом с игроком в начале не должно оставаться ни одного зомби. Заспавненные бандиты становятся бандитами (над ними «not ours»), в логе нет `WOKE (attacked ...)` для них самих (только для зомби, которых они бьют).
 
+## Остаются спать ночью (0.7.0)
+
+- Настройка «Остаются спать ночью, процент» (по умолчанию 20).
+- В сумерки в `brain:` есть счётчик `stays in tonight (StayInsideAtNight)`, примерно пятая часть тех, кто спал в домах. В главе `NIGHT BEGINS` число `asleep` не 0.
+- Ночью в домах встречаются спящие (в режиме Show zombie states они так и подписаны), от шума и фонаря они просыпаются как днём.
+- С настройкой 0 выходят все, как раньше.
+
 ## Project A-Life (0.7.0)
 
 - В логе при загрузке `[compat] enabled: ProjectALife`. После загрузки сохранения строка `Project A-Life: its hordes wake Hivelight sleepers only for an NPC within 4 tiles (8 in the same building)`.

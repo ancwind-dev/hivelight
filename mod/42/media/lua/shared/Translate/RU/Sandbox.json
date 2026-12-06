@@ -34,6 +34,8 @@
     "Sandbox_Hivelight_SleepDepth_option2": "Обычный",
     "Sandbox_Hivelight_SleepDepth_option3": "Глубокий",
     "Sandbox_Hivelight_SitToSleep": "Спящие сидят у стен, процент",
+    "Sandbox_Hivelight_StayInsideAtNight": "Остаются спать ночью, процент",
+    "Sandbox_Hivelight_StayInsideAtNight_tooltip": "Доля зомби, спящих в домах, которые ночью не выходят, а спят дальше. Выбирается заново каждую ночь. Просыпаются как днём: от шума, удара, игрока рядом, фонаря. 0 — выходят все.",
     "Sandbox_Hivelight_SitToSleep_tooltip": "Доля зомби, спящих в домах, которые садятся у стены, а не стоят. 0 — все стоят.",
     "Sandbox_Hivelight_DebugLog": "Отладочный лог",
     "Sandbox_Hivelight_DebugLog_tooltip": "Писать подробные сообщения Hivelight в console.txt. Для тестов и отчётов об ошибках."

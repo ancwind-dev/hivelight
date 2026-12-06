@@ -52,3 +52,35 @@ end
 
 Events.OnGameStart.Add(describeGame)
 Events.OnServerStarted.Add(describeGame)
+
+-- Sandbox "Day/Night Zombie Speed Effect" (ZombieLore.ActiveOnly: 1 Both, 2 Night, 3 Day). "Inactive"
+-- zombies are slower and tend not to give chase. Day works against Hivelight: the zombies that roam at
+-- night would be the sluggish ones. Night only adds to it (the few awake by day are slow too).
+local function russian()
+    local ok, lang = pcall(function() return tostring(Translator.getLanguage()) end)
+    return ok and lang == "RU"
+end
+
+function H.activeOnlyNote()
+    local lore = SandboxVars and SandboxVars.ZombieLore
+    if not lore or tonumber(lore.ActiveOnly) ~= 3 then return nil end
+    if russian() then
+        return "Hivelight: в песочнице «Активность зомби днём/ночью» стоит «День». Ночью, когда зомби бродят, они будут медленными и почти не будут гнаться. Лучше поставить «Оба»."
+    end
+    return "Hivelight: sandbox \"Day/Night Zombie Speed Effect\" is set to Day. At night, when zombies roam, they will be slow and rarely give chase. Set it to Both."
+end
+
+local function checkActiveOnly()
+    local lore = SandboxVars and SandboxVars.ZombieLore
+    local v = lore and tonumber(lore.ActiveOnly)
+    if v == 3 then
+        H.warn("boot", "sandbox ZombieLore.ActiveOnly = Day: zombies are inactive (slow, rarely chase) at night, when Hivelight lets them roam; Both is meant")
+        if not isServer() and HaloTextHelper and getPlayer() then
+            HaloTextHelper.addBadText(getPlayer(), H.activeOnlyNote())
+        end
+    elseif v == 2 then
+        H.info("boot", "sandbox ZombieLore.ActiveOnly = Night: zombies awake by day (woken ones) are slow too; works with Hivelight")
+    end
+end
+Events.OnGameStart.Add(function() H.try("check ActiveOnly", checkActiveOnly) end)
+Events.OnServerStarted.Add(function() H.try("check ActiveOnly", checkActiveOnly) end)

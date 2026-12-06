@@ -152,6 +152,11 @@ local function onFillMenu(playerNum, context, worldobjects, test)
     info.notAvailable = true
     local logInfo = menu:addOption("Log: Zomboid/Lua/" .. tostring(H.Log.name or "(opens when the game starts)"))
     logInfo.notAvailable = true
+    local note = H.activeOnlyNote and H.activeOnlyNote()
+    if note then
+        local warnOpt = menu:addOption("WARNING: " .. note)
+        warnOpt.notAvailable = true
+    end
 
     menu:addOption("Self-test: ALL (sleep, wake, nest)", "all", Debug.selfTest)
     menu:addOption("Self-test: sleep", "sleep", Debug.selfTest)

@@ -57,7 +57,8 @@ local found = ArrayList.new()
 Nests.AREA = 16
 Nests.AREA_CACHE_MAX = 400      -- blocks kept; the cache is dropped when it grows past this
 Nests.BAD_ROOM_MS = 10000       -- a room with no free square found is skipped this long
-Nests.UNLOADED_ROOM_MS = 3000   -- the same for a room whose squares are not loaded yet
+Nests.UNLOADED_ROOM_MS = 700    -- the same for a room whose squares are not loaded yet (test 31: 3000 was
+                                -- longer than a car takes from the edge of the loaded area into sight)
 local areas, areaCount = {}, 0
 local badRooms = {}             -- RoomDef id -> { untilMs, why = "blocked" | "unloaded" }
 local capacities = {}           -- RoomDef id -> zombies it holds
@@ -454,6 +455,9 @@ function Nests.roomSpot(x, y, ok, z)
                 tostring(name or "nest") .. " (from " .. owner .. ")", sq, owner
         end
     end
+    -- set by roomSpotIn: true when every room tried failed only because it is not loaded yet (the zombie is
+    -- at the edge of the loaded area; Brain then tries again soon)
+    Nests.lastUnloadedOnly = nil
     local tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS)
     if tx then return tx, ty, tz, def, name, sq end
     local text = "within " .. Nests.PLACE_RADIUS .. ": " .. tostring(ty)
@@ -530,6 +534,8 @@ roomSpotIn = function(x, y, ok, r)
             end
         end
     end
+    if blocked + full + seen + refused > 0 then Nests.lastUnloadedOnly = false
+    elseif unloaded > 0 and Nests.lastUnloadedOnly == nil then Nests.lastUnloadedOnly = true end
     return nil, string.format("%d buildings, %d room tries: not loaded %d, no free square %d, full %d, in sight %d, refused by another mod %d",
         math.min(Nests.PLACE_BUILDINGS, #list), tried, unloaded, blocked, full, seen, refused), #list
 end

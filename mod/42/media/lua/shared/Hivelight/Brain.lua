@@ -46,6 +46,11 @@ local Brain = {
     PLACE_RETRY_MS = 3000,      -- no free room near it yet: try again this often ...
     PLACE_RETRY_SLOW_MS = 15000,-- ... and after PLACE_FAST_TRIES this often (it sleeps where it stands meanwhile)
     PLACE_FAST_TRIES = 20,
+    PLACE_RETRY_UNLOADED_MS = 700, -- every room near it is not loaded yet (edge of the loaded area): soon
+    UNLOADED_TRIES = 20,        -- ... this many times, then as above
+    DRIVE_PAST_TILES = 20,      -- asleep outdoors in sight of a player driving past: moved if this far ...
+    DRIVE_SPEED_KMH = 25,       -- ... and the car this fast
+    STAND_DRIVER_TILES = 120,   -- a player driving this close: a sitting zombie is moved sitting, not stood up first
     startedAt = nil,            -- first unpaused tick
     cursor = 0,
     paused = false,             -- debug menu / self-tests
@@ -118,12 +123,31 @@ local function instantAllowed(d, now)
     return Config.get("StartInNests") and d.state == "awake" and not d.placeDone and not d.woken
 end
 
+-- A player drives fast within STAND_DRIVER_TILES. Standing up takes seconds with the sleep flag off, the
+-- car covers 30 tiles a second: test 32, entering Riverside, 173 sitting zombies stood up in 10 s, the car
+-- came into sight before they were moved, 54 walked to a nest in front of the player and some chased it.
+local function driverNear(zombie)
+    for _, p in ipairs(H.players()) do
+        local v = p:getVehicle()
+        if v and math.abs(v:getCurrentSpeedKmHour()) >= Brain.DRIVE_SPEED_KMH
+            and math.abs(p:getX() - zombie:getX()) <= Brain.STAND_DRIVER_TILES
+            and math.abs(p:getY() - zombie:getY()) <= Brain.STAND_DRIVER_TILES then
+            return true
+        end
+    end
+    return false
+end
+
 -- A sitting zombie is stood up before an instant move: moved as it was, it sat in the middle of a room
 -- floor or on the road at night (test 13: 140 moves of sitting zombies). true = wait (standing up),
 -- false = go on (it stands, or it would not get up: then it is moved as it is).
 local function standUpFirst(zombie, d, now)
     if not Zombies.isSitting(zombie) then
         d.standUntil = nil
+        return false
+    end
+    if not d.standUntil and driverNear(zombie) then
+        count("sitting: moved sitting, a player drives close (no time to stand up)")
         return false
     end
     if not d.standUntil then
@@ -160,12 +184,21 @@ local function placeOrWait(zombie, d, now, why)
     if done then
         d.placeDone = true
         count(grace and "placed in a nest at game start" or ("placed in a nest: " .. why))
-        if d.placeTries then count("placed after waiting for a room") end
-        d.placeTries, d.placeRetryAt = nil, nil
+        if d.placeTries or d.unloadedTries then count("placed after waiting for a room") end
+        d.placeTries, d.placeRetryAt, d.unloadedTries = nil, nil, nil
         return true
     end
-    d.placeTries = (d.placeTries or 0) + 1
-    d.placeRetryAt = now + (d.placeTries < Brain.PLACE_FAST_TRIES and Brain.PLACE_RETRY_MS or Brain.PLACE_RETRY_SLOW_MS)
+    -- test 31: driving into Riverside, zombies ~80 tiles ahead found only rooms not loaded yet, slept on the
+    -- road and were tried again 3 s later, when the car had come 90 tiles closer and they were in sight:
+    -- crowds asleep on the streets. Rooms load as the player comes closer: try again soon.
+    if H.Nests.lastUnloadedOnly and (d.unloadedTries or 0) < Brain.UNLOADED_TRIES then
+        d.unloadedTries = (d.unloadedTries or 0) + 1
+        d.placeRetryAt = now + Brain.PLACE_RETRY_UNLOADED_MS
+        if d.unloadedTries == 1 then count("no room loaded near it yet (edge of the loaded area), trying again soon") end
+    else
+        d.placeTries = (d.placeTries or 0) + 1
+        d.placeRetryAt = now + (d.placeTries < Brain.PLACE_FAST_TRIES and Brain.PLACE_RETRY_MS or Brain.PLACE_RETRY_SLOW_MS)
+    end
     if not zombie:isUseless() then
         -- asleep while it waits: awake, it heard the player running and set off towards the noise
         zombie:setUseless(true)
@@ -173,7 +206,7 @@ local function placeOrWait(zombie, d, now, why)
         if pfb then pfb:cancel() end
         d.adopted = true    -- not a zombie "loaded asleep" for think()
     end
-    if d.placeTries == 1 or d.placeTries % 10 == 0 then
+    if (d.placeTries or 0) > 0 and (d.placeTries == 1 or d.placeTries % 10 == 0) then
         count("no free room yet, asleep where it stands")
         H.debug("place", H.zid(zombie) .. " no room to move into (try " .. d.placeTries .. "): " .. tostring(reason)
             .. ", asleep where it stands | " .. H.describe(zombie))
@@ -184,10 +217,31 @@ end
 -- Asleep outdoors (at a wall, gave up, waiting for a room): a better place now? Unseen: moved into a
 -- room. In sight: it stays asleep (waking it in front of the player is worse), or, after RECHECK_MS,
 -- walks to an open building if one is near.
+-- Every player who can see this zombie drives past in a car, fast, and it is not close: a sleeper standing
+-- on the road vanishing at that distance goes unnoticed, a crowd of them standing there does not (test 31).
+local function drivingPast(zombie)
+    local any = false
+    for _, p in ipairs(H.players()) do
+        local dist = math.sqrt((p:getX() - zombie:getX()) ^ 2 + (p:getY() - zombie:getY()) ^ 2)
+        if dist < H.SIGHT.FAR then
+            local v = p:getVehicle()
+            if not v or dist < Brain.DRIVE_PAST_TILES or math.abs(v:getCurrentSpeedKmHour()) < Brain.DRIVE_SPEED_KMH then
+                return false
+            end
+            any = true
+        end
+    end
+    return any
+end
+
 local function recheck(zombie, d, phase, now)
     if indoors(zombie) or zombie:getTarget() or d.providedNest then return end
     if instantAllowed(d, now) and H.unwatched(zombie:getCurrentSquare()) then
         placeOrWait(zombie, d, now, "asleep outdoors, " .. H.unwatchedWhy(zombie:getCurrentSquare()))
+        return
+    end
+    if instantAllowed(d, now) and zombie:isUseless() and drivingPast(zombie) then
+        placeOrWait(zombie, d, now, "asleep outdoors, a player drives past")
         return
     end
     if not d.sleepReason then return end
@@ -247,6 +301,10 @@ local function toNest(zombie, d, phase, now)
     if instantAllowed(d, now) and (inGrace(now) or H.unwatched(zombie:getCurrentSquare())) then
         local how = H.unwatchedWhy(zombie:getCurrentSquare())
         placeOrWait(zombie, d, now, d.state == "roam" and ("back from the night, " .. how) or how)
+        return
+    end
+    if instantAllowed(d, now) and zombie:isUseless() and drivingPast(zombie) then
+        placeOrWait(zombie, d, now, "asleep outdoors, a player drives past")
         return
     end
     if zombie:isUseless() then
@@ -370,6 +428,16 @@ function Brain.think(zombie, phase)
             end
             Zombies.stopMoving(zombie)
         end
+    end
+    -- Stood up to be moved (standUpFirst), but a player came into sight first: awake on the street, it
+    -- walked to a nest in front of the player or went for them (test 32). Asleep again, standing, until
+    -- unseen; one that already has a target goes on.
+    if d.standUntil and (phase == Phase.DAY or phase == Phase.DAWN) and not zombie:isUseless()
+        and not zombie:getTarget() and not inGrace(now) and not H.unwatched(zombie:getCurrentSquare()) then
+        d.standUntil = nil
+        zombie:setUseless(true)
+        Zombies.stopMoving(zombie)
+        count("stood up to be moved, came into sight: asleep again")
     end
     if phase == Phase.DAY or phase == Phase.DAWN then
         toNest(zombie, d, phase, now)

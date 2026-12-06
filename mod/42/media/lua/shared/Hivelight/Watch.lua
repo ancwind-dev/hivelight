@@ -81,6 +81,7 @@ local function streetReason(z, d)
     if z:getTarget() then return "chasing" end
     if d and d.woken then return "woken: " .. tostring(d.woken) end
     if H.Zombies and H.Zombies.homing[z] then return "walking to a nest" end
+    if d and d.standUntil then return "standing up to be moved" end
     return d and d.state or "not handled yet"
 end
 

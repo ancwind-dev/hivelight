@@ -40,6 +40,36 @@ local DEPTH = {
 }
 local function depth() return DEPTH[Config.get("SleepDepth")] or DEPTH[2] end
 
+-- Sandbox Hearing and Sight (ZombieLore): 1 Pinpoint / Eagle, 2 Normal, 3 Poor, 4 Random, 5 Random between
+-- Normal and Poor. The game rolls Random for each zombie and scales an awake zombie's senses by these
+-- (42.22: WorldSoundManager.getHearingMultiplier: Pinpoint 3, Poor 0.45; IsoZombie spotting: Eagle 2.5,
+-- Poor 0.45). A sleeper gets the same: noise and light reach further or less far, but never beyond the
+-- sound's own radius or the light's own distance. A player next to it: the square root (footsteps are
+-- heard, but 3 tiles must not become 9).
+local HEAR_MUL = { 3.0, 1.0, 0.45 }
+local SIGHT_MUL = { 2.5, 1.0, 0.45 }
+local function loreOption(name)
+    local lore = SandboxVars and SandboxVars.ZombieLore
+    return lore and tonumber(lore[name]) or 2
+end
+-- this zombie's level 1..3; a Random option is rolled once per zombie and kept with it
+local function level(zombie, name, field)
+    local v = loreOption(name)
+    if v ~= 4 and v ~= 5 then return v end
+    local d = Zombies.data(zombie)
+    if not d[field] then d[field] = v == 4 and (ZombRand(3) + 1) or (ZombRand(2) + 2) end
+    return d[field]
+end
+function Wake.hearing(zombie) return HEAR_MUL[level(zombie, "Hearing", "hearRoll")] or 1 end
+function Wake.sight(zombie) return SIGHT_MUL[level(zombie, "Sight", "sightRoll")] or 1 end
+-- the largest multiplier any zombie can have now (to pick candidates before rolling for each one)
+local function maxMul(t, name)
+    local v = loreOption(name)
+    if v == 4 then return t[1] end
+    if v == 5 then return t[2] end
+    return t[v] or 1
+end
+
 -- Wake.seeQuiet (debug menu): invisible / ghost players wake sleepers too, to test waking while invisible
 Wake.seeQuiet = false
 local function quietPlayer(p)
@@ -81,7 +111,8 @@ end
 
 -- Noise -------------------------------------------------------------------------------------------
 
-local lastSound = {}
+local lastSound, soundKeys = {}, 0
+local lastBySource = setmetatable({}, { __mode = "k" })
 local function onSound(x, y, z, radius, volume, source)
     if not Config.get("Enabled") or not Config.get("WakeOnNoise") or isServer() then return end
     if Brain.paused or not x or not y then return end
@@ -90,12 +121,24 @@ local function onSound(x, y, z, radius, volume, source)
         if instanceof(source, "IsoZombie") or instanceof(source, "IsoWaveSignal") then return end
         if instanceof(source, "IsoPlayer") and quietPlayer(source) then return end
     end
-    local key = tostring(x) .. "," .. tostring(y) .. "," .. tostring(radius)
     local now = getTimestampMs()
+    -- a moving source (a car: test 31 had 64 engine sounds a second, each a new place, every one went
+    -- through all 1225 loaded zombies, up to 12 ms a tick) is handled once per SOUND_GAP_MS, unless louder
+    if source and not instanceof(source, "IsoPlayer") then
+        local last = lastBySource[source]
+        if last and now - last.at < Wake.SOUND_GAP_MS and (radius or 0) <= last.radius then return end
+        lastBySource[source] = { at = now, radius = radius or 0 }
+    end
+    local key = tostring(x) .. "," .. tostring(y) .. "," .. tostring(radius)
     if lastSound[key] and now - lastSound[key] < Wake.SOUND_GAP_MS then return end
+    -- one key per place: a long drive left thousands of them
+    soundKeys = soundKeys + 1
+    if soundKeys > 1000 then lastSound, soundKeys = {}, 0 end
     lastSound[key] = now
     local range = (radius or 0) * depth().noise
-    if range < 1 then return end
+    -- the farthest any sleeper can hear it (Hearing): candidates are picked within this
+    local reach = math.min(radius or 0, range * maxMul(HEAR_MUL, "Hearing"))
+    if reach < 1 then return end
     local cell = getCell()
     local list = cell:getZombieList()
     if not source then
@@ -115,8 +158,8 @@ local function onSound(x, y, z, radius, volume, source)
     for i = 0, list:size() - 1 do
         local zombie = list:get(i)
         local dx, dy = zombie:getX() - x, zombie:getY() - y
-        if dx * dx + dy * dy <= range * range and sleeper(zombie) then
-            local r = range
+        if dx * dx + dy * dy <= reach * reach and sleeper(zombie) then
+            local r = math.min(radius, range * Wake.hearing(zombie))
             local zsq = zombie:getCurrentSquare()
             if math.floor(zombie:getZ()) ~= z then r = r * Wake.MUFFLED end
             if zsq and zsq:getBuilding() ~= soundBuilding then r = r * Wake.MUFFLED end
@@ -169,13 +212,21 @@ local function lightOf(p, dep)
     if strength <= 0 or dist <= 0 then return nil end
     local cone = p:isTorchCone()
     local range = dist * dep.light * (cone and 1 or Wake.LANTERN_SHARE)
-    if range < 1 then return nil end
-    return range, cone, math.min(1, strength)
+    -- the farthest any sleeper can be woken by it (Sight), never beyond the light's own distance
+    local most = math.min(cone and dist or dist * Wake.LANTERN_SHARE, range * maxMul(SIGHT_MUL, "Sight"))
+    if most < 1 then return nil end
+    return range, cone, math.min(1, strength), most
+end
+
+-- How far this player's light wakes this zombie (its Sight), or nil
+local function lightFor(e, zombie)
+    if not e.light then return nil end
+    return math.min(e.lightMost, e.light * Wake.sight(zombie))
 end
 
 -- Is the zombie lit by this player's light? Returns the distance if it is.
-local function litBy(e, zombie, zsq, dist)
-    if not e.light or dist > e.light then return nil end
+local function litBy(e, zombie, zsq, dist, reach)
+    if not reach or dist > reach then return nil end
     if e.cone and dist > 0.5 then
         local fx, fy = e.p:getForwardDirectionX(), e.p:getForwardDirectionY()
         local dx, dy = (zombie:getX() - e.p:getX()) / dist, (zombie:getY() - e.p:getY()) / dist
@@ -207,9 +258,10 @@ local function checkNear()
             elseif p:isSprinting() then near, chance = near * 2, math.min(1, chance * 2)
             elseif p:isRunning() then near, chance = near * 1.5, math.min(1, chance * 1.5) end
             if not nearOn then near = 0 end
-            local light, cone, strength = lightOf(p, dep)
+            local light, cone, strength, most = lightOf(p, dep)
             players[#players + 1] = { p = p, near = near, chance = chance, building = p:getCurrentSquare():getBuilding(),
-                light = light, cone = cone, strength = strength, reach = math.max(near, light or 0) }
+                light = light, lightMost = most, cone = cone, strength = strength,
+                reach = math.max(near * math.sqrt(maxMul(HEAR_MUL, "Hearing")), most or 0) }
         end
     end
     if #players == 0 then return end
@@ -225,17 +277,19 @@ local function checkNear()
                     local zsq = zombie:getCurrentSquare()
                     local dist = math.sqrt(d2)
                     local woke = false
-                    if zsq and dist <= e.near and zsq:getBuilding() == e.building and ZombRandFloat(0, 1) < e.chance then
+                    local near = e.near * math.sqrt(Wake.hearing(zombie))
+                    if zsq and dist <= near and zsq:getBuilding() == e.building and ZombRandFloat(0, 1) < e.chance then
                         local how = p:isSneaking() and "sneaking" or (p:isSprinting() and "sprinting" or (p:isRunning() and "running" or "walking"))
                         wakeOne(zombie, "player", string.format("%s %s %.1f tiles away", tostring(p:getUsername()), how, dist))
                         wakeMates(zombie, "found by a player")
                         woke = true
                     end
                     -- light: likely close by, unlikely at the edge of its reach
-                    if not woke and zsq and litBy(e, zombie, zsq, dist)
-                        and ZombRandFloat(0, 1) < dep.lightChance * e.strength * (1 - 0.6 * dist / e.light) then
+                    local lightReach = not woke and zsq and lightFor(e, zombie)
+                    if lightReach and litBy(e, zombie, zsq, dist, lightReach)
+                        and ZombRandFloat(0, 1) < dep.lightChance * e.strength * (1 - 0.6 * dist / lightReach) then
                         wakeOne(zombie, "light", string.format("%s's %s, %.1f tiles away (reach %.0f, strength %.2f)",
-                            tostring(p:getUsername()), e.cone and "flashlight" or "lantern", dist, e.light, e.strength))
+                            tostring(p:getUsername()), e.cone and "flashlight" or "lantern", dist, lightReach, e.strength))
                         wakeMates(zombie, "woken by a light")
                         woke = true
                     end
@@ -246,5 +300,12 @@ local function checkNear()
     end
 end
 Events.OnTick.Add(H.Perf.wrap("wake near", checkNear))
+
+local LEVEL_NAMES = { "sharp", "normal", "poor", "random", "random normal/poor" }
+Events.OnGameStart.Add(function()
+    local hear, sight = loreOption("Hearing"), loreOption("Sight")
+    H.info("wake", string.format("sandbox senses: Hearing %s (noise and footsteps wake sleepers up to x%.2f), Sight %s (light up to x%.2f)",
+        tostring(LEVEL_NAMES[hear] or hear), maxMul(HEAR_MUL, "Hearing"), tostring(LEVEL_NAMES[sight] or sight), maxMul(SIGHT_MUL, "Sight")))
+end)
 
 return Wake

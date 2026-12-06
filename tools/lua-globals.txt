@@ -11,7 +11,7 @@ math string table os coroutine
 
 # game Lua API
 ArrayList Events SandboxVars ZombRand ZombRandFloat instanceof
-IsoPlayer ISContextMenu
+IsoPlayer ISContextMenu HaloTextHelper Translator
 getActivatedMods getCell getClimateManager getDebug getFileWriter getFileReader getGameSpeed getGameTime
 getOnlinePlayers getPlayer getSpecificPlayer getNumActivePlayers getTimestamp getTimestampMs getWorld
 isAdmin isClient isServer isGamePaused

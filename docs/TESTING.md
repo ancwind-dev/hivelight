@@ -113,11 +113,12 @@ Chad Optimizer включается со второго запуска посл�
 - Ночью в домах встречаются спящие (в режиме Show zombie states они так и подписаны), от шума и фонаря они просыпаются как днём.
 - С настройкой 0 выходят все, как раньше.
 
-## Езда на машине (ещё не проверено)
+## Езда на машине (тест 31: толпы спящих; тест 32: поднятые сидящие на виду; оба исправлены в 0.7.0)
 
 - Днём, на обычной скорости, включить «Show zombie states on screen» и быстро проехать через город (Мулдро, Риверсайд) 1–2 минуты, потом медленнее.
-- В логе смотреть: `[street]` (зомби на улице днём у игрока), строки `to nest on foot, a player can see it`, `ticks over the time budget` в `brain:`, `[perf]`.
-- Хорошо: на улицах впереди почти нет стоящих зомби, отдельные дальние идут в дома.
+- В логе смотреть: `[street]` (зомби на улице днём у игрока), `asleep outdoors in sight, waits until unseen`, `no room loaded near it yet`, `placed after waiting for a room`, `asleep outdoors, a player drives past`, `sitting: moved sitting, a player drives close`, `stood up to be moved, came into sight`, `ticks over the time budget` в `brain:`, `[perf]`.
+- Claude смотрит и дальние зомби (до 80–100 клеток), а не только в 35: толпы появляются у края загруженной области.
+- Хорошо: на улицах впереди почти нет стоящих зомби, `asleep outdoors in sight` единицы, а не десятки за 10 с.
 
 ## Project A-Life (0.7.0)
 
@@ -127,6 +128,12 @@ Chad Optimizer включается со второго запуска посл�
 - Перестрелка NPC будит спящих как обычный выстрел (`WOKE (noise ...)`).
 - Если A-Life разбудил спящего по-другому, в логе `woken outside Hivelight (another mod)`. Позже этот зомби возвращается в гнездо.
 - С отладкой раз в 10 игровых минут строка `Project A-Life: horde thinks skipped for sleepers N, let through (NPC close) M, NPCs seen K`.
+
+## Слух, зрение и «Активность днём/ночью» из песочницы (0.7.0)
+
+- В логе при загрузке: `sandbox senses: Hearing normal (... x1.00), Sight normal (... x1.00)`.
+- Слух «Острый»: выстрел будит спящих дальше, примерно на весь радиус звука (в `WOKE (noise ...)` дистанции больше). Слух «Плохой»: только совсем близко. Зрение влияет на фонарик так же.
+- «Активность зомби днём/ночью» = «День»: при загрузке красный текст над игроком, в логе `WARN [boot] sandbox ZombieLore.ActiveOnly = Day`, в отладочном меню строка WARNING.
 
 ## Где лог
 

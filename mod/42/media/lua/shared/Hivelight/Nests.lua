@@ -527,8 +527,8 @@ local roomSpotIn
 -- Returns x, y, z, BuildingDef (nil for a provided spot outside buildings), name, square, provider owner.
 -- mayPack: the caller allows packing (OVERFILL passed, tiles shared) when every loaded room is taken
 -- but some rooms near are still not loaded. Test 40: at game start all but one room within 120 tiles
--- were not loaded yet, 96 zombies were packed 4 to a tile into one 24-tile theatre kitchen. Brain
--- allows it only after a few tries (rooms load meanwhile). Rooms all loaded and full: packs anyway.
+-- were not loaded yet, 96 zombies were packed 4 to a tile into one 24-tile theatre kitchen. Brain does
+-- not allow it in the start grace (the world is still loading). Rooms all loaded and full: packs anyway.
 function Nests.roomSpot(x, y, ok, z, mayPack)
     if #Nests.providers > 0 then
         local sq, owner, name = providedSpot(x, y, math.floor(z or 0), ok)
@@ -584,11 +584,9 @@ function Nests.roomSpot(x, y, ok, z, mayPack)
     if Nests.lastUnloadedOnly and not mayPack then
         return nil, text .. "; not packing yet: some rooms near are not loaded"
     end
-    local unloadedBefore = Nests.lastUnloadedOnly
     tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL, 1, true)
     if tx then
-        -- remembered only where every room near is loaded and taken: the next ones pack at once
-        if not unloadedBefore then packedAreas[akey] = getTimestampMs() + Nests.PACKED_AREA_MS end
+        packedAreas[akey] = getTimestampMs() + Nests.PACKED_AREA_MS
         return tx, ty, tz, def, name, sq
     end
     text = text .. "; packed within " .. Nests.PLACE_RADIUS_RURAL .. ": " .. tostring(ty)

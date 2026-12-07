@@ -31,6 +31,7 @@ require "Hivelight/Phase"
 require "Hivelight/State"
 require "Hivelight/Zombies"
 require "Hivelight/Nests"
+require "Hivelight/Hibernate"
 local H = Hivelight
 local Config, Bus, Phase, State, Zombies = H.Config, H.Bus, H.Phase, H.State, H.Zombies
 
@@ -45,11 +46,14 @@ local Brain = {
     -- Rosewood: 680 zombies loaded awake in 2 s, Brain handled ~90 a second within 2 ms a tick, the car
     -- came closer meanwhile and up to 125 stood awake in sight, walking to nests in front of the player.
     BURST_MIN = 50,
-    BURST_BUDGET_MS = 8,
+    BURST_BUDGET_MS = 8,        -- ... and more with a longer queue: 4 + 1 ms per BURST_MS_PER newcomers,
+    BURST_MAX_MS = 12,          -- up to this (test 41: 582 newcomers at once entering Muldraugh at 99 km/h)
+    BURST_MS_PER = 40,
     BURST_PLACES = 40,
     budgetMs = 2,               -- this tick's budget and moves (BUDGET_MS / PLACES_PER_TICK, or the burst ones)
     placesMax = 10,
     burst = false,
+    burstBacklog = 0,
     RECHECK_MS = 60000,         -- zombies asleep outdoors look for a better place this often
     PLACE_GRACE_MS = 20000,     -- in the first seconds of an SP game anything may be placed (screen fading in)
     PLACE_RETRY_MS = 3000,      -- no free room near it yet: try again this often ...
@@ -57,7 +61,8 @@ local Brain = {
     PLACE_FAST_TRIES = 20,
     PLACE_RETRY_UNLOADED_MS = 700, -- every room near it is not loaded yet (edge of the loaded area): soon
     UNLOADED_TRIES = 20,        -- ... this many times, then as above
-    PACK_AFTER_TRIES = 4,       -- ... and after this many such tries rooms may be packed (Nests.roomSpot mayPack)
+    HIBERNATE_AFTER_UNLOADED = 2, -- no room (Hibernate on): out of the world at once, but rooms only not loaded
+    HIBERNATE_WAIT_TILES = 50,  -- yet and farther than this from players: this many retries first
     DRIVE_PAST_TILES = 20,      -- asleep outdoors in sight of a player driving past: moved if this far ...
     DRIVE_SPEED_KMH = 25,       -- ... and the car this fast
     STAND_DRIVER_TILES = 120,   -- a player driving this close: a sitting zombie is moved sitting, not stood up first
@@ -189,9 +194,11 @@ local function placeOrWait(zombie, d, now, why)
     -- the start grace ignores sight (the screen fades in), but never right by a player (test 40: in the
     -- grace, 17 s into the game, zombies were moved into rooms 2-4 tiles from the player)
     local ok = grace and graceOk or H.unwatched
-    -- packing (tiles shared) while some rooms near are not loaded: only after a few tries, never in the
-    -- start grace, when the world is still loading (test 40: 96 packed into one kitchen at game start)
-    local mayPack = not grace and (d.unloadedTries or 0) >= Brain.PACK_AFTER_TRIES
+    -- packing (tiles shared) while some rooms near are not loaded: never in the start grace, when the
+    -- world is still loading (test 40: 96 packed into one kitchen at game start). Later at once: test 41
+    -- waited PACK_AFTER_TRIES tries (~3 s) at Rosewood, the car came into sight meanwhile, up to 351
+    -- sleepers stood waiting for a room again.
+    local mayPack = not grace
     local t0 = getTimestampMs()
     local done, reason = Zombies.placeInNest(zombie, grace and "game start" or why, ok, mayPack)
     local spent = getTimestampMs() - t0
@@ -201,6 +208,17 @@ local function placeOrWait(zombie, d, now, why)
             done and "" or tostring(reason)) .. H.describe(zombie))
     end
     d.counted = nil
+    -- no room at all: out of the world until dusk (Hibernate.lua), never in the start grace (the world is
+    -- still loading) and never in sight unless a player drives past (as for a move)
+    -- A zombie far from every player whose rooms are only not loaded yet waits a little first: they may
+    -- load before the player comes close (most "placed after waiting for a room" in towns).
+    local waitFirst = H.Nests.lastUnloadedOnly and (d.unloadedTries or 0) < Brain.HIBERNATE_AFTER_UNLOADED
+        and H.nearestPlayerDist(zombie:getX(), zombie:getY()) > Brain.HIBERNATE_WAIT_TILES
+    if not done and not grace and not waitFirst and H.Hibernate.allowed(zombie) then
+        H.Hibernate.put(zombie, why .. ": " .. tostring(reason))
+        count("hibernated: no room near, back at dusk")
+        return true
+    end
     if done then
         d.placeDone = true
         count(grace and "placed in a nest at game start" or ("placed in a nest: " .. why))
@@ -410,6 +428,7 @@ local seenX = setmetatable({}, { __mode = "k" })
 local seenY = setmetatable({}, { __mode = "k" })
 
 function Brain.think(zombie, phase)
+    if H.Hibernate.gone[zombie] then return end     -- leaving the world at the end of this tick
     local d = Zombies.data(zombie)
     local now = getTimestampMs()
     Brain.thinkOne(zombie, d, phase, now)
@@ -549,6 +568,17 @@ Brain.FRESH_MOVED_TILES = 20
 Brain.FRESH_BATCH = 100
 local freshQueue, freshAt, freshN, freshScanAt = nil, 1, 0, 0
 
+-- Born: zombies the game just made real (OnZombieCreate: the population manager loading them near a
+-- player, a reused object included). The game sets the position after the event, so they are handled
+-- from the next tick on, before anything else. Test 41: at 99 km/h zombies loaded 10 tiles from the car
+-- and waited up to FRESH_SCAN_MS for the scan, then for their turn in a batch of hundreds.
+local born = {}
+local function onZombieCreate(zombie)
+    if not zombie then return end
+    H.Hibernate.gone[zombie] = nil      -- a reused object
+    born[#born + 1] = zombie
+end
+
 local function scanFresh(list, now, phase)
     if freshQueue and freshAt <= freshN then return end    -- the last batch is not done yet
     -- in a burst the next batch is taken as soon as one is done
@@ -583,11 +613,12 @@ local function scanFresh(list, now, phase)
             end
         end
     end
-    local burst = items ~= nil and #items >= Brain.BURST_MIN and (phase == Phase.DAY or phase == Phase.DAWN)
+    Brain.burstBacklog = (items and #items or 0) + #born
+    local burst = Brain.burstBacklog >= Brain.BURST_MIN and (phase == Phase.DAY or phase == Phase.DAWN)
     if burst ~= Brain.burst then
         Brain.burst = burst
-        H.debug("brain", burst and string.format("burst on: %d newcomers near players, up to %d ms and %d moves a tick",
-            #items, Brain.BURST_BUDGET_MS, Brain.BURST_PLACES) or "burst off")
+        H.debug("brain", burst and string.format("burst on: %d newcomers near players, %d+ ms and %d moves a tick",
+            Brain.burstBacklog, Brain.BURST_BUDGET_MS, Brain.BURST_PLACES) or "burst off")
     end
     if not items then return end
     table.sort(items, function(a, b) return a.d2 < b.d2 end)
@@ -620,6 +651,18 @@ local function runQueue(queue, at, n, max, phase, start, counter)
 end
 
 local function nearFirst(list, phase, start)
+    if #born > 0 and (phase == Phase.DAY or phase == Phase.DAWN) then
+        local queue, n = born, #born
+        born = {}
+        Brain.freshNow = true
+        local at = runQueue(queue, 1, n, Brain.placesMax - 1, phase, start, "handled when created")
+        Brain.freshNow = false
+        -- not reached this tick: first in line next tick
+        for i = n, at, -1 do table.insert(born, 1, queue[i]) end
+        if getTimestampMs() - start >= Brain.budgetMs then return end
+    elseif #born > 0 then
+        born = {}       -- at night the regular slices are enough
+    end
     scanFresh(list, start, phase)
     -- fewer than PLACES_PER_TICK: each of these may take a move, the regular slice keeps one
     local k = 0
@@ -667,11 +710,18 @@ local function onTick()
         Brain.homesAt = start
         H.Nests.notePlayerHomes()
     end
+    -- at night hibernated zombies come back, also where no zombie is loaded yet
+    H.Hibernate.tick(start)
     Brain.placesThisTick = 0
     Brain.tickStart = start
-    Brain.budgetMs = Brain.burst and Brain.BURST_BUDGET_MS or Brain.BUDGET_MS
-    Brain.placesMax = Brain.burst and Brain.BURST_PLACES or Brain.PLACES_PER_TICK
-    if Brain.burst then count("ticks in a burst (newcomers)") end
+    -- a crowd just created bursts at once, without waiting for the next scan
+    local ph = State.get()
+    local burst = Brain.burst or (#born >= Brain.BURST_MIN and (ph == Phase.DAY or ph == Phase.DAWN))
+    local backlog = math.max(Brain.burstBacklog, #born)
+    Brain.budgetMs = burst and math.min(Brain.BURST_MAX_MS,
+        math.max(Brain.BURST_BUDGET_MS, 4 + backlog / Brain.BURST_MS_PER)) or Brain.BUDGET_MS
+    Brain.placesMax = burst and Brain.BURST_PLACES or Brain.PLACES_PER_TICK
+    if burst then count("ticks in a burst (newcomers)") end
     Brain.phaseTicks = (Brain.phaseTicks or 0) + 1
     if n == 0 then return end
 
@@ -691,6 +741,7 @@ local function onTick()
             break
         end
     end
+    H.Hibernate.flush()
 end
 
 -- A local player moved far in an instant (teleport, a spawn chooser, a debug teleport): the area around
@@ -757,5 +808,6 @@ Bus.on("PhaseChanged", function(phase, old)
 end, "Hivelight")
 
 Events.OnTick.Add(H.Perf.wrap("brain", onTick))
+if Events.OnZombieCreate then Events.OnZombieCreate.Add(onZombieCreate) end
 
 return Brain

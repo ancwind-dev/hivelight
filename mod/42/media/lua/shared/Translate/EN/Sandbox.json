@@ -37,6 +37,8 @@
     "Sandbox_Hivelight_StayInsideAtNight": "Sleepers staying in at night, percent",
     "Sandbox_Hivelight_StayInsideAtNight_tooltip": "Share of zombies asleep indoors that sleep through the night instead of going out. Chosen anew each night. They wake up as by day: noise, a hit, a player next to them, a flashlight. 0: everyone goes out.",
     "Sandbox_Hivelight_SitToSleep_tooltip": "Share of zombies asleep indoors that sit down against a wall instead of standing. 0: all stand.",
+    "Sandbox_Hivelight_Hibernate": "Hibernate zombies with nowhere to sleep",
+    "Sandbox_Hivelight_Hibernate_tooltip": "By day, a zombie no player sees and with no loaded room nearby to sleep in (open country, the edge of the loaded area) is taken out of the world, with its place and look remembered. It comes back at dusk on the same spot, when that place is loaded and nobody sees it. Off: such zombies stand asleep on the street until a room near them loads.",
     "Sandbox_Hivelight_DebugLog": "Debug log",
     "Sandbox_Hivelight_DebugLog_tooltip": "Write detailed Hivelight messages to console.txt. For testing and bug reports."
 }

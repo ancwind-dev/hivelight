@@ -281,6 +281,9 @@ Events.OnTick.Add(function()
         H.Perf.add("log watch", now)
         H.debug("perf", H.Perf.take())
         if H.Nests then H.debug("perf", H.Nests.cacheText()) end
+        if H.Hibernate and (H.Hibernate.stats.put > 0 or H.Hibernate.count() > 0) then
+            H.debug("hibernate", H.Hibernate.text())
+        end
     end
 end)
 

@@ -19,6 +19,7 @@ sendClientCommand sendServerCommand
 ZombieIdleState
 IsoDirections
 isoToScreenX isoToScreenY getTextManager UIFont
+ModData addZombiesInOutfit
 
 # other mods: their global tables, read only by Compat modules (nil when the mod is not active)
 SpawnSelector ChadOptimizerPorts BanditUtils GetBanditClusterData BanditCompatibility ProjectALife

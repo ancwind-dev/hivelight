@@ -113,10 +113,10 @@ Chad Optimizer включается со второго запуска посл�
 - Ночью в домах встречаются спящие (в режиме Show zombie states они так и подписаны), от шума и фонаря они просыпаются как днём.
 - С настройкой 0 выходят все, как раньше.
 
-## Езда на машине (тест 31: толпы спящих; 32: поднятые сидящие на виду; 33–34: новые зомби в центре города; исправлено в 0.7.0; 35: на улицах всё же были зомби, добавлен `driving census`; 36: Bandits будил ждущих комнату, исправлено; после 36: дальние здания до 120 клеток, переполнение как последний вариант, звуки машины будят не дальше 30 клеток; 37: в больших зданиях (тюрьма) берутся ближайшие комнаты; 38: в крайнем случае спящие делят клетку, до 4; 39: рывок Brain при потоке новичков, забитые участки кладут вплотную сразу; 40: дом игрока не принимает зомби 30 мин, на старте не укладываем вплотную)
+## Езда на машине (тест 31: толпы спящих; 32: поднятые сидящие на виду; 33–34: новые зомби в центре города; исправлено в 0.7.0; 35: на улицах всё же были зомби, добавлен `driving census`; 36: Bandits будил ждущих комнату, исправлено; после 36: дальние здания до 120 клеток, переполнение как последний вариант, звуки машины будят не дальше 30 клеток; 37: в больших зданиях (тюрьма) берутся ближайшие комнаты; 38: в крайнем случае спящие делят клетку, до 4; 39: рывок Brain при потоке новичков, забитые участки кладут вплотную сразу; 40: дом игрока не принимает зомби 30 мин, на старте не укладываем вплотную; 41: новые зомби обрабатываются сразу по OnZombieCreate, рывок до 12 мс)
 
 - Днём, на обычной скорости, включить «Show zombie states on screen» и быстро проехать через город (Мулдро, Риверсайд) 1–2 минуты, потом медленнее.
-- В логе смотреть: `[street]` (зомби на улице днём у игрока), `asleep outdoors in sight, waits until unseen`, `no room loaded near it yet`, `placed after waiting for a room`, `asleep outdoors, a player drives past`, `sitting: moved sitting, a player drives close`, `stood up to be moved, came into sight`, `newcomers handled first`, `just loaded, a player drives past`, `newcomers first: ...`, `past the nearest 12 buildings`, `(packed, last resort)`, `(packed, sharing a tile)`, `burst on` / `burst off`, `ticks in a burst (newcomers)`, `packed at once in a full area`, `not packing yet`, `except players' homes`, `vehicle sound: wake radius capped to 30`, `woken: noise` с источником `BaseVehicle`, `ticks over the time budget` в `brain:`, `[perf]`.
+- В логе смотреть: `[street]` (зомби на улице днём у игрока), `asleep outdoors in sight, waits until unseen`, `no room loaded near it yet`, `placed after waiting for a room`, `asleep outdoors, a player drives past`, `sitting: moved sitting, a player drives close`, `stood up to be moved, came into sight`, `newcomers handled first`, `just loaded, a player drives past`, `newcomers first: ...`, `past the nearest 12 buildings`, `(packed, last resort)`, `(packed, sharing a tile)`, `burst on` / `burst off`, `ticks in a burst (newcomers)`, `packed at once in a full area`, `not packing yet`, `handled when created`, `except players' homes`, `vehicle sound: wake radius capped to 30`, `woken: noise` с источником `BaseVehicle`, `ticks over the time budget` в `brain:`, `[perf]`.
 - Claude смотрит и дальние зомби (до 80–100 клеток), а не только в 35: толпы появляются у края загруженной области.
 - Главная строка для езды — `[street] driving census` (каждые 2 с в машине днём): все зомби на улице до 70 клеток, спящие тоже. Сводка `awake on the street within 35` для езды не годится. Спящие на улице в `census` делятся на `asleep standing`, `asleep, waiting for a room`, `asleep, <состояние>` и `asleep, not ours yet`, с пометкой `(in sight)`.
 - Хорошо: на улицах впереди почти нет стоящих зомби, `asleep outdoors in sight` единицы, а не десятки за 10 с.
@@ -135,6 +135,14 @@ Chad Optimizer включается со второго запуска посл�
 - В логе при загрузке: `sandbox senses: Hearing normal (... x1.00), Sight normal (... x1.00)`.
 - Слух «Острый»: выстрел будит спящих дальше, примерно на весь радиус звука (в `WOKE (noise ...)` дистанции больше). Слух «Плохой»: только совсем близко. Зрение влияет на фонарик так же.
 - «Активность зомби днём/ночью» = «День»: при загрузке красный текст над игроком, в логе `WARN [boot] sandbox ZombieLore.ActiveOnly = Day`, в отладочном меню строка WARNING.
+
+## Спячка (0.7.0, `Hibernate`)
+
+- Настройка «Спячка зомби, которым негде спать» (по умолчанию вкл.). Только SP.
+- Днём: в `brain:` счётчик `hibernated: no room near, back at dusk`, строки `[hibernate] zombie#N leaves the world until dusk (...)`, каждые 10 с `[hibernate] hibernation: N waiting for dusk, taken out N, back N`. В отладочном меню — та же строка.
+- Проверка: днём проехать к тюрьме Роузвуда. В `driving census` не должно быть `asleep, waiting for a room` десятками и сотнями.
+- Ночью (можно ускорить время): `back from hibernation` в `brain:`, строки `[hibernate] back at x,y,z after N game hours`. Вернувшиеся стоят на улице, как обычные ночные зомби.
+- С выключенной настройкой поведение как в тесте 42.
 
 ## Где лог
 

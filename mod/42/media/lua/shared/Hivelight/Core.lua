@@ -65,6 +65,7 @@ H.LOG_LEGEND = {
     "[story]    the whole walk of one zombie in one line, written when the walk ends",
     "[wake]     a sleeping zombie woke up: noise, attacked, a player close by, a nest-mate woke it",
     "[nest]     choosing a building, entrances, exits",
+    "[hibernate] by day a zombie with no loaded room near left the world (sandbox Hibernate); at dusk it came back on its spot",
     "[arrival]  a player arrived somewhere (teleport, spawn chooser): zombies around may be moved in their sight for a while",
     "[compat]   integrations with other mods: enabled, and what they reported",
     "[menu]     what the tester clicked in the debug menu",

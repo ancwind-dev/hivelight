@@ -134,6 +134,14 @@ option Hivelight.StayInsideAtNight
     translation = Hivelight_StayInsideAtNight,
 }
 
+option Hivelight.Hibernate
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_Hibernate,
+}
+
 option Hivelight.DebugLog
 {
     type = boolean,

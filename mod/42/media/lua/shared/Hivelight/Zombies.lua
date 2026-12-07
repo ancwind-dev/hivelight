@@ -235,6 +235,7 @@ function Zombies.sleep(zombie, why)
     Zombies.stopMoving(zombie)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason, d.sleptAt = "sleep", tostring(why), getTimestampMs()
+    d.waitAsleep = nil
     local spread = Zombies.spreadOut(zombie)
     if spread and H.Brain then H.Brain.count("asleep: stepped off a shared tile") end
     local ok, pose = pcall(sitDown, zombie, d)
@@ -255,7 +256,7 @@ function Zombies.wake(zombie, reason, trigger)
     zombie:setUseless(false)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason = "awake", nil
-    d.placeTries, d.placeRetryAt, d.providedNest = nil, nil, nil
+    d.placeTries, d.placeRetryAt, d.providedNest, d.waitAsleep = nil, nil, nil, nil
     if trigger then
         d.woken, d.wokenUntil = trigger, getTimestampMs() + Zombies.WOKEN_MS
         -- a sitting zombie ignores paths: make it stand up (Wake then sends it to look at the noise)
@@ -276,6 +277,7 @@ function Zombies.release(zombie, why)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason = "roam", nil
     d.woken, d.wokenUntil, d.placeTries, d.placeRetryAt, d.providedNest = nil, nil, nil, nil, nil
+    d.waitAsleep = nil
     H.debug("zombie", "released to roam (" .. tostring(why) .. ") | " .. H.describe(zombie))
     Zombies.storyEnd(zombie, "ROAMING (" .. tostring(why) .. ")")
 end
@@ -616,8 +618,8 @@ end
 
 -- Into a free room of a nearby building and asleep. ok(square) decides which rooms are out of sight.
 -- true if done; false, reason if no room (Nests.roomSpot says what it tried).
-function Zombies.placeInNest(zombie, why, ok)
-    local tx, ty, tz, def, roomName, sq, provider = H.Nests.roomSpot(zombie:getX(), zombie:getY(), ok, zombie:getZ())
+function Zombies.placeInNest(zombie, why, ok, mayPack)
+    local tx, ty, tz, def, roomName, sq, provider = H.Nests.roomSpot(zombie:getX(), zombie:getY(), ok, zombie:getZ(), mayPack)
     if not tx then return false, ty end
     local fromX, fromY, fromZ = zombie:getX(), zombie:getY(), math.floor(zombie:getZ())
     local listed = teleport(zombie, sq)

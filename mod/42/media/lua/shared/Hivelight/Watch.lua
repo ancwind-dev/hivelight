@@ -74,6 +74,66 @@ end
 
 local STREET_RADIUS = 35
 
+-- Driving census, every SNAP_MS while a local player is in a vehicle in daytime: every zombie outdoors
+-- within CENSUS_TILES, near (sight radius) and far, by what it is doing. The summary above only counts
+-- awake zombies within 35 tiles; test 35 looked clean by it while the tester saw zombies on the streets
+-- (the camera zooms out in a car, sleepers standing outdoors were not counted at all).
+local CENSUS_TILES = 70
+local function census()
+    local player = localPlayer()
+    if not player or not player:getVehicle() then return end
+    local phase = H.State.get()
+    if phase ~= "day" and phase ~= "dawn" then return end
+    local cell = getCell()
+    if not cell then return end
+    local px, py = player:getX(), player:getY()
+    local pidx = player:isLocalPlayer() and player:getPlayerNum() or nil
+    local bands = { {}, {} }
+    local totals = { 0, 0 }
+    local list = cell:getZombieList()
+    for i = 0, list:size() - 1 do
+        local z = list:get(i)
+        local dx, dy = z:getX() - px, z:getY() - py
+        local d2 = dx * dx + dy * dy
+        if d2 <= CENSUS_TILES * CENSUS_TILES and not z:isDead() then
+            local sq = z:getCurrentSquare()
+            if sq and not sq:getBuilding() then
+                local d = z:getModData().Hivelight
+                local b = d2 <= STREET_RADIUS * STREET_RADIUS and 1 or 2
+                local kind
+                if z:getTarget() then kind = "chasing"
+                elseif z:isUseless() then
+                    -- test 37: hundreds were "not ours yet", in fact waiting for a room (d.waitAsleep)
+                    -- beyond STREET_RADIUS (35, H.SIGHT.FAR) a square always counts as hidden; asking only
+                    -- nearer ones keeps the census cheap (test 38: up to 41 ms with 2000 zombies loaded)
+                    local seen = (b == 1 and pidx and (sq:isSeen(pidx) or sq:isCouldSee(pidx))) and " (in sight)" or ""
+                    if not d or not d.state then kind = "asleep, not ours yet"
+                    elseif d.state == "sleep" then kind = "asleep standing" .. seen
+                    elseif d.waitAsleep then kind = "asleep, waiting for a room" .. seen
+                    else kind = "asleep, " .. tostring(d.state) .. seen end
+                elseif d and d.woken then kind = "woken: " .. tostring(d.woken)
+                elseif H.Zombies and H.Zombies.homing[z] then kind = "walking to a nest"
+                elseif not d or not d.state then kind = "awake, not handled yet"
+                else kind = "awake (" .. tostring(d.state) .. ")" end
+                bands[b][kind] = (bands[b][kind] or 0) + 1
+                totals[b] = totals[b] + 1
+            end
+        end
+    end
+    local function text(t)
+        local parts = {}
+        for k, v in pairs(t) do parts[#parts + 1] = k .. " " .. v end
+        table.sort(parts)
+        return #parts > 0 and (": " .. table.concat(parts, ", ")) or ""
+    end
+    local zoom = "?"
+    pcall(function() zoom = string.format("%.2f", getCore():getZoom(player:getPlayerNum())) end)
+    local v = player:getVehicle()
+    H.debug("street", string.format("driving census at %.0f,%.0f, %.0f km/h, zoom %s | outdoors within %d: %d%s | %d-%d: %d%s",
+        px, py, math.abs(v:getCurrentSpeedKmHour()), zoom, STREET_RADIUS, totals[1], text(bands[1]),
+        STREET_RADIUS, CENSUS_TILES, totals[2], text(bands[2])))
+end
+
 local STREET_LINES = 15     -- [street] lines per summary at most (huge populations)
 
 -- why an awake zombie is on the street
@@ -212,6 +272,7 @@ Events.OnTick.Add(function()
         lastSnap = now
         if Watch.nearest then addNearest() end
         H.try("watch snapshot", snapshot)
+        H.try("watch census", census)
         H.Perf.add("log watch", now)
     end
     if now - lastSummary >= Watch.SUMMARY_MS then

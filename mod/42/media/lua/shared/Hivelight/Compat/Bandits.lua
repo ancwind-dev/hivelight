@@ -29,6 +29,11 @@
 -- them as it skips ragdolls; it still sees them in its own zombie cache (BanditZombie uses
 -- IsReanimatedForGrappleOnly), so bandits fight sleeping zombies as before. The restore above stays as
 -- a fallback: its count shows whether the wrap works (about 0 when it does).
+-- Test 36: the guard covered only state "sleep". A zombie Hivelight keeps asleep while it waits for a
+-- room (Brain, d.waitAsleep) and a zombie loaded asleep that Hivelight has not looked at yet were cleared
+-- by Bandits: at Rosewood prison hundreds stood awake in the yard and went for the car. Now the wrap
+-- covers every useless zombie Hivelight manages (not a bandit, not another mod's), the restore also
+-- the waiting ones.
 -- Test 28: the wrap kept a freshly spawned bandit from ever becoming one. Its body carried our "sleep"
 -- data (the game reuses zombie objects) and had no "Bandit" variable yet, so the wrap said "ours",
 -- OnBanditUpdate returned before Banditize, and the variable never came. It stood useless, zombies bit
@@ -66,7 +71,7 @@ local seen, nSeen = {}, 0       -- zombies seen asleep in OnZombieUpdate this fr
 local function restore(zombie)
     local d = zombie:getModData().Hivelight
     -- Hivelight wakes and walks a zombie by setting its state first; standUpFirst clears the flag on purpose
-    if type(d) ~= "table" or d.state ~= "sleep" or d.standUntil then return end
+    if type(d) ~= "table" or (d.state ~= "sleep" and not d.waitAsleep) or d.standUntil then return end
     if zombie:isDead() or zombie:getTarget() or isBandit(zombie) then return end
     zombie:setUseless(true)
     was[zombie] = true
@@ -97,11 +102,15 @@ local function afterUpdates()
     nSeen = 0
 end
 
--- Our sleeper: useless, asleep in our data, not standing up on purpose, not a bandit (nor about to become one)
+-- Ours to keep asleep: useless, not standing up on purpose, not a bandit (nor about to become one), not
+-- another mod's (Brain.isManaged runs every zombie filter). Not only state "sleep": also a zombie waiting
+-- for a room and one loaded asleep that Brain has not seen yet (test 36).
 local function ourSleeper(zombie)
     if not zombie:isUseless() then return false end
     local d = zombie:getModData().Hivelight
-    return type(d) == "table" and d.state == "sleep" and not d.standUntil and not isBandit(zombie)
+    if type(d) == "table" and d.standUntil then return false end
+    if isBandit(zombie) then return false end
+    return H.Brain == nil or H.Brain.isManaged(zombie)
 end
 
 local skipped = 0

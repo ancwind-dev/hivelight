@@ -41,6 +41,15 @@ local Brain = {
     STARTS_MIN = 4,             -- new walks (pathfinding) per second, at least ...
     STARTS_MAX = 12,            -- ... growing with the population up to this
     PLACES_PER_TICK = 10,       -- instant moves per tick
+    -- Burst (test 39): in daytime, with BURST_MIN or more newcomers near players, a tick may take this much.
+    -- Rosewood: 680 zombies loaded awake in 2 s, Brain handled ~90 a second within 2 ms a tick, the car
+    -- came closer meanwhile and up to 125 stood awake in sight, walking to nests in front of the player.
+    BURST_MIN = 50,
+    BURST_BUDGET_MS = 8,
+    BURST_PLACES = 40,
+    budgetMs = 2,               -- this tick's budget and moves (BUDGET_MS / PLACES_PER_TICK, or the burst ones)
+    placesMax = 10,
+    burst = false,
     RECHECK_MS = 60000,         -- zombies asleep outdoors look for a better place this often
     PLACE_GRACE_MS = 20000,     -- in the first seconds of an SP game anything may be placed (screen fading in)
     PLACE_RETRY_MS = 3000,      -- no free room near it yet: try again this often ...
@@ -48,6 +57,7 @@ local Brain = {
     PLACE_FAST_TRIES = 20,
     PLACE_RETRY_UNLOADED_MS = 700, -- every room near it is not loaded yet (edge of the loaded area): soon
     UNLOADED_TRIES = 20,        -- ... this many times, then as above
+    PACK_AFTER_TRIES = 4,       -- ... and after this many such tries rooms may be packed (Nests.roomSpot mayPack)
     DRIVE_PAST_TILES = 20,      -- asleep outdoors in sight of a player driving past: moved if this far ...
     DRIVE_SPEED_KMH = 25,       -- ... and the car this fast
     STAND_DRIVER_TILES = 120,   -- a player driving this close: a sitting zombie is moved sitting, not stood up first
@@ -105,8 +115,8 @@ end
 -- also stops when the tick's time budget is spent: one move can take a few ms (searching rooms in a dozen
 -- buildings), test 16 had ticks of 10-19 ms with 10 moves allowed per tick
 local function canPlace()
-    if Brain.placesThisTick >= Brain.PLACES_PER_TICK then return false end
-    if Brain.tickStart and getTimestampMs() - Brain.tickStart >= Brain.BUDGET_MS then return false end
+    if Brain.placesThisTick >= Brain.placesMax then return false end
+    if Brain.tickStart and getTimestampMs() - Brain.tickStart >= Brain.budgetMs then return false end
     Brain.placesThisTick = Brain.placesThisTick + 1
     return true
 end
@@ -167,14 +177,23 @@ end
 -- Daytime, outdoors, nobody sees it: into a nest now. No free room: it sleeps where it stands and is
 -- tried again later (test 11: woken when they came into sight, 18 of them walked at the player).
 -- true = handled (placed, waiting or retry not due).
+local function graceOk(sq)
+    return H.nearestPlayerDist(sq:getX() + 0.5, sq:getY() + 0.5) >= H.SIGHT.NEAR
+end
+
 local function placeOrWait(zombie, d, now, why)
     if d.placeRetryAt and now < d.placeRetryAt then return true end
     if standUpFirst(zombie, d, now) then return true end
     if not canPlace() then return true end
     local grace = inGrace(now)
-    local ok = grace and function() return true end or H.unwatched
+    -- the start grace ignores sight (the screen fades in), but never right by a player (test 40: in the
+    -- grace, 17 s into the game, zombies were moved into rooms 2-4 tiles from the player)
+    local ok = grace and graceOk or H.unwatched
+    -- packing (tiles shared) while some rooms near are not loaded: only after a few tries, never in the
+    -- start grace, when the world is still loading (test 40: 96 packed into one kitchen at game start)
+    local mayPack = not grace and (d.unloadedTries or 0) >= Brain.PACK_AFTER_TRIES
     local t0 = getTimestampMs()
-    local done, reason = Zombies.placeInNest(zombie, grace and "game start" or why, ok)
+    local done, reason = Zombies.placeInNest(zombie, grace and "game start" or why, ok, mayPack)
     local spent = getTimestampMs() - t0
     if spent >= 5 then
         count("slow moves (5 ms or more)")
@@ -207,6 +226,10 @@ local function placeOrWait(zombie, d, now, why)
         if pfb then pfb:cancel() end
         d.adopted = true    -- not a zombie "loaded asleep" for think()
     end
+    -- asleep while it waits, though not "sleep" in our data: other mods must leave the flag alone (test
+    -- 36: Bandits cleared it, Compat/Bandits guarded only state "sleep"; at Rosewood prison hundreds
+    -- waiting for a room stood awake in the yard, 358 to 649 awake outdoors within 70 tiles of the car)
+    d.waitAsleep = true
     if (d.placeTries or 0) > 0 and (d.placeTries == 1 or d.placeTries % 10 == 0) then
         count("no free room yet, asleep where it stands")
         H.debug("place", H.zid(zombie) .. " no room to move into (try " .. d.placeTries .. "): " .. tostring(reason)
@@ -418,7 +441,7 @@ function Brain.thinkOne(zombie, d, phase, now)
     -- Walking or thumping without a target is a sleeper that heard a sound (the game lets a useless zombie
     -- hear, see the guard below): test 25 woke 84 of them "outside" (path=sound), Bandits had cleared the
     -- flag in the same frame. They are put back to sleep and stopped, as the guard below does.
-    if d.state == "sleep" and not zombie:isUseless() and not d.standUntil then
+    if (d.state == "sleep" or d.waitAsleep) and not zombie:isUseless() and not d.standUntil then
         local st = tostring(zombie:getCurrentStateName())
         if zombie:getTarget() or string.find(st, "Lunge") or string.find(st, "Attack") then
             count("woken outside Hivelight (another mod)")
@@ -526,10 +549,11 @@ Brain.FRESH_MOVED_TILES = 20
 Brain.FRESH_BATCH = 100
 local freshQueue, freshAt, freshN, freshScanAt = nil, 1, 0, 0
 
-local function scanFresh(list, now)
-    if now - freshScanAt < Brain.FRESH_SCAN_MS then return end
-    freshScanAt = now
+local function scanFresh(list, now, phase)
     if freshQueue and freshAt <= freshN then return end    -- the last batch is not done yet
+    -- in a burst the next batch is taken as soon as one is done
+    if now - freshScanAt < Brain.FRESH_SCAN_MS and not Brain.burst then return end
+    freshScanAt = now
     local px, py = {}, {}
     for _, p in ipairs(H.players()) do
         if p:getCurrentSquare() then px[#px + 1], py[#py + 1] = p:getX(), p:getY() end
@@ -559,6 +583,12 @@ local function scanFresh(list, now)
             end
         end
     end
+    local burst = items ~= nil and #items >= Brain.BURST_MIN and (phase == Phase.DAY or phase == Phase.DAWN)
+    if burst ~= Brain.burst then
+        Brain.burst = burst
+        H.debug("brain", burst and string.format("burst on: %d newcomers near players, up to %d ms and %d moves a tick",
+            #items, Brain.BURST_BUDGET_MS, Brain.BURST_PLACES) or "burst off")
+    end
     if not items then return end
     table.sort(items, function(a, b) return a.d2 < b.d2 end)
     freshQueue, freshAt, freshN = {}, 1, math.min(#items, Brain.FRESH_BATCH)
@@ -584,21 +614,21 @@ local function runQueue(queue, at, n, max, phase, start, counter)
             -- not ours (a bandit, another owner): seen, or it would be queued again at every scan
             seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
         end
-        if getTimestampMs() - start >= Brain.BUDGET_MS then break end
+        if getTimestampMs() - start >= Brain.budgetMs then break end
     end
     return at, k
 end
 
 local function nearFirst(list, phase, start)
-    scanFresh(list, start)
+    scanFresh(list, start, phase)
     -- fewer than PLACES_PER_TICK: each of these may take a move, the regular slice keeps one
     local k = 0
     if freshQueue then
         Brain.freshNow = true
-        freshAt, k = runQueue(freshQueue, freshAt, freshN, Brain.PLACES_PER_TICK - 1, phase, start, "newcomers handled first")
+        freshAt, k = runQueue(freshQueue, freshAt, freshN, Brain.placesMax - 1, phase, start, "newcomers handled first")
         Brain.freshNow = false
         if freshAt > freshN then freshQueue = nil end
-        if getTimestampMs() - start >= Brain.BUDGET_MS then return end
+        if getTimestampMs() - start >= Brain.budgetMs then return end
     end
     if not nearGraceDone and inGrace(start) then
         nearGraceDone = buildNearQueue(list, "game start")
@@ -610,7 +640,7 @@ local function nearFirst(list, phase, start)
         end
     end
     if not nearQueue then return end
-    nearAt = runQueue(nearQueue, nearAt, nearN, Brain.PLACES_PER_TICK - 1 - k, phase, start)
+    nearAt = runQueue(nearQueue, nearAt, nearN, Brain.placesMax - 1 - k, phase, start)
     if nearAt > nearN then
         H.debug("brain", "nearest first (" .. tostring(nearWhy) .. "): done")
         nearQueue = nil
@@ -632,8 +662,16 @@ local function onTick()
     local list = cell:getZombieList()
     local n = list:size()
     Brain.population = n
+    -- players' homes are noted all the time, not only when a zombie is placed (Nests.isPlayerHome)
+    if start - (Brain.homesAt or 0) >= 1000 then
+        Brain.homesAt = start
+        H.Nests.notePlayerHomes()
+    end
     Brain.placesThisTick = 0
     Brain.tickStart = start
+    Brain.budgetMs = Brain.burst and Brain.BURST_BUDGET_MS or Brain.BUDGET_MS
+    Brain.placesMax = Brain.burst and Brain.BURST_PLACES or Brain.PLACES_PER_TICK
+    if Brain.burst then count("ticks in a burst (newcomers)") end
     Brain.phaseTicks = (Brain.phaseTicks or 0) + 1
     if n == 0 then return end
 
@@ -647,6 +685,7 @@ local function onTick()
         if Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
             H.try("Brain.think", Brain.think, zombie, phase)
         end
+        -- the regular slice keeps the normal budget: a burst is for newcomers only
         if getTimestampMs() - start >= Brain.BUDGET_MS then
             count("ticks over the time budget")
             break

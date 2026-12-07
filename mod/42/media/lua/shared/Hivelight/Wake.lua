@@ -113,6 +113,23 @@ end
 
 local lastSound, soundKeys = {}, 0
 local lastBySource = setmetatable({}, { __mode = "k" })
+-- A car's ordinary sounds (engine 26; a crash or revving 42-97, test 36: sleepers woke ~58 tiles away
+-- and walked out to the road at noon) wake no farther than VEHICLE_RADIUS. Horn, alarm and siren are
+-- meant to be heard and keep their full radius.
+Wake.VEHICLE_RADIUS = 30
+local function calls(o, m)
+    local okCall, v = pcall(function() return o[m](o) end)
+    return okCall and v == true
+end
+local function vehicleRadius(source, radius)
+    if not radius or radius <= Wake.VEHICLE_RADIUS or not instanceof(source, "BaseVehicle") then return radius end
+    if calls(source, "isHornSounding") or calls(source, "isAlarmSounding") or calls(source, "isSirening") then
+        return radius
+    end
+    Brain.count("vehicle sound: wake radius capped to " .. Wake.VEHICLE_RADIUS)
+    return Wake.VEHICLE_RADIUS
+end
+
 local function onSound(x, y, z, radius, volume, source)
     if not Config.get("Enabled") or not Config.get("WakeOnNoise") or isServer() then return end
     if Brain.paused or not x or not y then return end
@@ -120,6 +137,7 @@ local function onSound(x, y, z, radius, volume, source)
     if source then
         if instanceof(source, "IsoZombie") or instanceof(source, "IsoWaveSignal") then return end
         if instanceof(source, "IsoPlayer") and quietPlayer(source) then return end
+        radius = vehicleRadius(source, radius)
     end
     local now = getTimestampMs()
     -- a moving source (a car: test 31 had 64 engine sounds a second, each a new place, every one went

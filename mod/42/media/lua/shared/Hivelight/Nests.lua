@@ -110,13 +110,33 @@ function Nests.cacheText()
     local st = Nests.stats
     local bad, now = 0, getTimestampMs()
     for _, b in pairs(badRooms) do if b.untilMs > now and b.why == "blocked" then bad = bad + 1 end end
-    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d)",
-        areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad)
+    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d), packed at once in a full area %d",
+        areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad, st.packedFast or 0)
 end
 
 local function clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 
 local function defKey(def) return def:getIDString() end
+
+-- Players' homes: a building a player is in, or was in during the last PLAYER_HOME_MS, gets no zombies
+-- moved or walking into it by day. Test 40: the player stepped out of the start house, it stopped being
+-- "the player's building" at once, and in the start grace (sight not counted) 51 zombies were moved into
+-- it behind them; footsteps woke them and they came out after the player.
+Nests.PLAYER_HOME_MS = 30 * 60 * 1000
+local playerHomes = {}          -- building id -> last time a player was inside (ms)
+function Nests.notePlayerHomes()
+    local now = getTimestampMs()
+    for _, p in ipairs(H.players()) do
+        local sq = p:getCurrentSquare()
+        local b = sq and sq:getBuilding()
+        local def = b and b:getDef()
+        if def then playerHomes[def:getIDString()] = now end
+    end
+end
+function Nests.isPlayerHome(def)
+    local t = playerHomes[def:getIDString()]
+    return t ~= nil and getTimestampMs() - t < Nests.PLAYER_HOME_MS
+end
 
 local function defText(def)
     return "building " .. def:getIDString() .. " (" .. def:getX() .. "," .. def:getY() .. " - " .. def:getX2() .. "," .. def:getY2() .. ")"
@@ -278,7 +298,7 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
     local open, breakin     -- best open building, best closed entrance to break
     for i = 1, math.min(Nests.MAX_CANDIDATES, #list) do
         local def = list[i].def
-        if not exclude[defKey(def)] then
+        if not exclude[defKey(def)] and not Nests.isPlayerHome(def) then
             local ent = Nests.entrances(def)
             if #ent.open > 0 and not open then
                 local best, bestD
@@ -360,7 +380,8 @@ end
 -- (x, y), any floor or basement, accepted by ok(square), never in a building a player stands in.
 -- Rooms have a capacity (one zombie per TILES_PER_ZOMBIE tiles of floor): test 11 packed 20 zombies into
 -- one small house (5 in a closet) and at night they jammed its only window for hours. When every room
--- near is full, a second pass allows OVERFILL times the capacity (huge populations), then nothing.
+-- near is full, a second pass allows OVERFILL times the capacity (huge populations). Then farther
+-- buildings up to PLACE_RADIUS_RURAL, then (last resort) the nearest loaded room with no cap at all.
 -- Returns x, y, z, def, room name, square; or nil, reason (what was tried and why it failed, for the log).
 -- roomSpotIn also returns, on failure, how many buildings it found within r (third value).
 Nests.PLACE_RADIUS = 25
@@ -368,6 +389,7 @@ Nests.PLACE_RADIUS_FAR = 60     -- nothing within PLACE_RADIUS (fields, outskirt
 Nests.PLACE_RADIUS_RURAL = 120  -- still fewer than PLACE_BUILDINGS buildings found (country roads, test 21: a sleeper
                                 -- 61 tiles from the only house stood asleep on the road all day): look this far
 Nests.PLACE_BUILDINGS = 12      -- nearest buildings tried
+Nests.FAR_BATCHES = 3           -- then up to PLACE_RADIUS_RURAL, this many more batches of PLACE_BUILDINGS (test 36)
 Nests.PLACE_ROOMS = 8           -- rooms tried per building
 Nests.TILES_PER_ZOMBIE = 6
 Nests.OVERFILL = 3
@@ -395,7 +417,25 @@ end
 -- A free floor square of a room, picked at random from its rectangles. RoomDef:getFreeSquare() only
 -- says "nil": test 12 had rooms failing as "not loaded" next to the player (it wants squares free of
 -- characters too, and crowded six-months-later houses rarely have one). nil, "unloaded" / "blocked".
-local function freeSquareIn(room)
+-- stack (last resort, test 38): a square that already holds sleepers counts too, up to STACK_MAX on it.
+-- Rosewood: ~2000 zombies loaded around the prison road, the loaded rooms near held ~650 one per tile,
+-- the rest (1100+) stood asleep in the yard all morning. Indoors and out of sight nobody sees a pile.
+Nests.STACK_MAX = 4
+Nests.PACKED_AREA_MS = 3000     -- after a search ended packing, its AREA block packs at once this long
+local packedAreas = {}          -- "bx:by" -> until (ms)
+local function stackable(sq)
+    if not sq:isFree(false) then return false end
+    local list = sq:getMovingObjects()
+    local n = list and list:size() or 0
+    if n >= Nests.STACK_MAX then return false end
+    for i = 0, n - 1 do
+        local o = list:get(i)
+        if not instanceof(o, "IsoZombie") or not o:isUseless() then return false end
+    end
+    return true
+end
+
+local function freeSquareIn(room, stack)
     local rects = room:getRects()
     local n = rects and rects:size() or 0
     if n == 0 then return nil, "unloaded" end
@@ -406,7 +446,10 @@ local function freeSquareIn(room)
         local sq = cell:getGridSquare(r:getX() + ZombRand(math.max(1, r:getW())), r:getY() + ZombRand(math.max(1, r:getH())), z)
         if sq then
             loaded = true
-            if sq:getBuilding() and sq:getRoom() and H.emptySquare(sq) then return sq end
+            if sq:getBuilding() and sq:getRoom() then
+                if H.emptySquare(sq) then return sq end
+                if stack and stackable(sq) then return sq, nil, true end
+            end
         end
     end
     return nil, loaded and "blocked" or "unloaded"
@@ -444,9 +487,49 @@ local function providedSpot(x, y, z, ok)
     return nil
 end
 
+-- The rooms of a building to try for a zombie at x, y, in order. Few rooms: all, from a random one.
+-- Many rooms: the nearest ROOM_SCAN. Test 37: Rosewood prison is one building 354 x 235 tiles; random
+-- rooms of it were mostly not loaded ("not loaded 16" of 16) and hundreds of sleepers waited in the yard
+-- while the cells next to them were loaded. Cached per building and 10-tile area for ROOM_ORDER_MS.
+Nests.ROOM_SCAN = 48
+Nests.ROOM_ORDER_MS = 5000
+local roomOrders, roomOrderCount = {}, 0
+local function roomsFor(def, x, y)
+    local rooms = def:getRooms()
+    local n = rooms and rooms:size() or 0
+    if n == 0 then return {} end
+    local order = {}
+    if n <= Nests.PLACE_ROOMS * 2 then
+        local start = ZombRand(n)
+        for k = 0, n - 1 do order[#order + 1] = rooms:get((start + k) % n) end
+        return order
+    end
+    local key = defKey(def) .. ":" .. math.floor(x / 10) .. ":" .. math.floor(y / 10)
+    local now = getTimestampMs()
+    local c = roomOrders[key]
+    if c and now - c.ms < Nests.ROOM_ORDER_MS then return c.order end
+    local all = {}
+    for k = 0, n - 1 do
+        local room = rooms:get(k)
+        local dx = (x < room:getX() and room:getX() - x) or (x > room:getX2() and x - room:getX2()) or 0
+        local dy = (y < room:getY() and room:getY() - y) or (y > room:getY2() and y - room:getY2()) or 0
+        all[#all + 1] = { room = room, d = dx * dx + dy * dy + ZombRand(4) }
+    end
+    table.sort(all, function(a, b) return a.d < b.d end)
+    for k = 1, math.min(Nests.ROOM_SCAN, #all) do order[k] = all[k].room end
+    roomOrderCount = roomOrderCount + 1
+    if roomOrderCount > 500 then roomOrders, roomOrderCount = {}, 0 end
+    roomOrders[key] = { ms = now, order = order }
+    return order
+end
+
 local roomSpotIn
 -- Returns x, y, z, BuildingDef (nil for a provided spot outside buildings), name, square, provider owner.
-function Nests.roomSpot(x, y, ok, z)
+-- mayPack: the caller allows packing (OVERFILL passed, tiles shared) when every loaded room is taken
+-- but some rooms near are still not loaded. Test 40: at game start all but one room within 120 tiles
+-- were not loaded yet, 96 zombies were packed 4 to a tile into one 24-tile theatre kitchen. Brain
+-- allows it only after a few tries (rooms load meanwhile). Rooms all loaded and full: packs anyway.
+function Nests.roomSpot(x, y, ok, z, mayPack)
     if #Nests.providers > 0 then
         local sq, owner, name = providedSpot(x, y, math.floor(z or 0), ok)
         if sq then
@@ -455,57 +538,105 @@ function Nests.roomSpot(x, y, ok, z)
                 tostring(name or "nest") .. " (from " .. owner .. ")", sq, owner
         end
     end
-    -- set by roomSpotIn: true when every room tried failed only because it is not loaded yet (the zombie is
-    -- at the edge of the loaded area; Brain then tries again soon)
+    -- set by roomSpotIn: true when some rooms tried are not loaded yet (the zombie is at the edge of the
+    -- loaded area; Brain then tries again soon). Test 35: 90 of 106 not loaded and 13 full counted as "no
+    -- room" and waited 3 s on the street, in sight of the car by then
     Nests.lastUnloadedOnly = nil
-    local tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS)
+    -- an area where the last searches ended packing: pack straight away for a while (test 39: 1231 moves
+    -- went through every ring first, 5-10 ms each, while hundreds of newcomers waited for their turn)
+    local akey = math.floor(x / Nests.AREA) .. ":" .. math.floor(y / Nests.AREA)
+    local tx, ty, tz, def, name, sq
+    if (packedAreas[akey] or 0) > getTimestampMs() then
+        tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL, 1, true)
+        if tx then
+            Nests.stats.packedFast = (Nests.stats.packedFast or 0) + 1
+            return tx, ty, tz, def, name, sq
+        end
+        packedAreas[akey] = nil
+    end
+    tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS)
     if tx then return tx, ty, tz, def, name, sq end
     local text = "within " .. Nests.PLACE_RADIUS .. ": " .. tostring(ty)
     local seen
     tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_FAR)
     if tx then return tx, ty, tz, def, name, sq end
     text, seen = text .. "; within " .. Nests.PLACE_RADIUS_FAR .. ": " .. tostring(ty), tz
-    -- a wider ring only helps when the far one did not already offer the nearest PLACE_BUILDINGS
-    if seen < Nests.PLACE_BUILDINGS then
-        tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL)
-        if tx then return tx, ty, tz, def, name .. " (searched up to " .. Nests.PLACE_RADIUS_RURAL .. " tiles)", sq end
-        text = text .. "; within " .. Nests.PLACE_RADIUS_RURAL .. ": " .. tostring(ty)
+    -- Farther: a zombie never waits on the street in daytime while some loaded room within
+    -- PLACE_RADIUS_RURAL is free (the tester: "morning and day, nobody outside"). Test 36: at Rosewood
+    -- prison the nearest 12 buildings were not loaded yet, hundreds waited in the yard; the buildings
+    -- behind the car were loaded and had room. With fewer than PLACE_BUILDINGS within the far ring the
+    -- wider ring starts at the nearest (country roads, test 21), else past the ones already tried.
+    local first = seen < Nests.PLACE_BUILDINGS and 1 or (Nests.PLACE_BUILDINGS + 1)
+    for _ = 1, Nests.FAR_BATCHES do
+        tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL, first)
+        if tx then
+            return tx, ty, tz, def, name .. " (searched up to " .. Nests.PLACE_RADIUS_RURAL .. " tiles"
+                .. (first > 1 and (", past the nearest " .. (first - 1) .. " buildings") or "") .. ")", sq
+        end
+        text = text .. "; within " .. Nests.PLACE_RADIUS_RURAL .. (first > 1 and (" from building " .. first) or "")
+            .. ": " .. tostring(ty)
+        first = first + Nests.PLACE_BUILDINGS
+        if (tz or 0) < first then break end     -- no more buildings
     end
+    -- Last resort: every loaded room near is at OVERFILL times its capacity or has no empty tile. Pack
+    -- the nearest one anyway, out of sight, sleepers sharing tiles (STACK_MAX): a crowded room is
+    -- invisible, a crowd in the street is not.
+    if Nests.lastUnloadedOnly and not mayPack then
+        return nil, text .. "; not packing yet: some rooms near are not loaded"
+    end
+    local unloadedBefore = Nests.lastUnloadedOnly
+    tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL, 1, true)
+    if tx then
+        -- remembered only where every room near is loaded and taken: the next ones pack at once
+        if not unloadedBefore then packedAreas[akey] = getTimestampMs() + Nests.PACKED_AREA_MS end
+        return tx, ty, tz, def, name, sq
+    end
+    text = text .. "; packed within " .. Nests.PLACE_RADIUS_RURAL .. ": " .. tostring(ty)
     return nil, text
 end
 
-roomSpotIn = function(x, y, ok, r)
-    local skip = {}
-    for _, p in ipairs(H.players()) do
-        local sq = p:getCurrentSquare()
-        local b = sq and sq:getBuilding()
-        if b and b:getDef() then skip[defKey(b:getDef())] = true end
+roomSpotIn = function(x, y, ok, r, first, packed)
+    first = first or 1
+    Nests.notePlayerHomes()
+    -- the farther batches of one search ask for the same ring again: sort it once
+    local near, filtered
+    local lq = Nests.lastQuery
+    if lq and lq.x == x and lq.y == y and lq.r == r and getTimestampMs() - lq.ms < 100 then
+        near, filtered = lq.near, lq.filtered
+    else
+        near, filtered = buildingsNear(x, y, r)
+        Nests.lastQuery = { x = x, y = y, r = r, ms = getTimestampMs(), near = near, filtered = filtered }
     end
-    local near, filtered = buildingsNear(x, y, r)
     local list, skipped = {}, 0
     for _, e in ipairs(near) do
-        if skip[defKey(e.def)] then skipped = skipped + 1 else list[#list + 1] = e end
+        if Nests.isPlayerHome(e.def) then skipped = skipped + 1 else list[#list + 1] = e end
     end
     if #list == 0 then
-        return nil, "no building within " .. r .. " tiles" .. (skipped > 0 and " (except the player's)" or "")
+        return nil, "no building within " .. r .. " tiles" .. (skipped > 0 and " (except players' homes)" or "")
             .. (filtered > 0 and (" (" .. filtered .. " refused by another mod)") or ""), 0
     end
+    local last = math.min(first + Nests.PLACE_BUILDINGS - 1, #list)
+    if first > last then return nil, "no more buildings within " .. r .. " tiles", #list end
     local counts = roomCounts()
     local now = getTimestampMs()
     local tried, unloaded, blocked, full, seen, refused = 0, 0, 0, 0, 0, 0
     for pass = 1, 2 do
-        local limit = pass == 1 and 1 or Nests.OVERFILL
-        for i = 1, math.min(Nests.PLACE_BUILDINGS, #list) do
-            local rooms = list[i].def:getRooms()
-            local n = rooms and rooms:size() or 0
-            local start = n > 0 and ZombRand(n) or 0
-            for k = 0, math.min(Nests.PLACE_ROOMS, n) - 1 do
-                local room = rooms:get((start + k) % n)
+        local limit = pass == 1 and 1 or (packed and math.huge or Nests.OVERFILL)
+        for i = first, last do
+            local order = roomsFor(list[i].def, x, y)
+            -- only a look at a free square counts against PLACE_ROOMS: full rooms and rooms known to be
+            -- not loaded are skipped for free, so a big building offers its nearest rooms with space
+            local looks = 0
+            for k = 1, #order do
+                if looks >= Nests.PLACE_ROOMS then break end
+                local room = order[k]
                 local key = room:getIDString()
                 tried = tried + 1
                 if (counts[key] or 0) >= Nests.roomCapacity(room) * limit then
                     full = full + 1
-                elseif badRooms[key] and now < badRooms[key].untilMs then
+                elseif badRooms[key] and now < badRooms[key].untilMs
+                    and not (packed and pass == 2 and badRooms[key].why == "blocked") then
+                    -- (a room with no empty tile is still tried when packing: its tiles may be shared)
                     -- skipped for the reason it failed last time (test 21: rooms not loaded yet were
                     -- reported to the next zombies as "no free square")
                     if badRooms[key].why == "blocked" then
@@ -515,7 +646,8 @@ roomSpotIn = function(x, y, ok, r)
                         unloaded = unloaded + 1
                     end
                 else
-                    local sq, why = freeSquareIn(room)
+                    looks = looks + 1
+                    local sq, why, stacked = freeSquareIn(room, packed and pass == 2)
                     if not sq then
                         local blockedNow = why == "blocked"
                         badRooms[key] = { untilMs = now + (blockedNow and Nests.BAD_ROOM_MS or Nests.UNLOADED_ROOM_MS),
@@ -528,16 +660,17 @@ roomSpotIn = function(x, y, ok, r)
                     else
                         counts[key] = (counts[key] or 0) + 1
                         return sq:getX(), sq:getY(), sq:getZ(), list[i].def, room:getName()
-                            .. (pass == 2 and " (overfilled)" or ""), sq
+                            .. (pass == 2 and (packed and (stacked and " (packed, sharing a tile)" or " (packed, last resort)")
+                                or " (overfilled)") or ""), sq
                     end
                 end
             end
         end
     end
-    if blocked + full + seen + refused > 0 then Nests.lastUnloadedOnly = false
-    elseif unloaded > 0 and Nests.lastUnloadedOnly == nil then Nests.lastUnloadedOnly = true end
+    if unloaded > 0 then Nests.lastUnloadedOnly = true
+    elseif Nests.lastUnloadedOnly == nil and blocked + full + seen + refused > 0 then Nests.lastUnloadedOnly = false end
     return nil, string.format("%d buildings, %d room tries: not loaded %d, no free square %d, full %d, in sight %d, refused by another mod %d",
-        math.min(Nests.PLACE_BUILDINGS, #list), tried, unloaded, blocked, full, seen, refused), #list
+        last - first + 1, tried, unloaded, blocked, full, seen, refused), #list
 end
 
 local function streetTile(x, y, rmin, rmax, awayX, awayY, ok)

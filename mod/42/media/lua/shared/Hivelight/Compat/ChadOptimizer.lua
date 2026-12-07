@@ -1,4 +1,4 @@
--- Compatibility: Chad Optimizer (Workshop 3850632691, mod id ChadOptimizer, checked against payload 49).
+-- Compatibility: Chad Optimizer (Workshop 3850632691, mod id ChadOptimizer, checked against payloads 49 and 52).
 -- A performance mod: a Java agent (loaded through ZombieBuddy or its installer) patches the game, and
 -- Lua pieces pace other mods' event handlers. Read for Hivelight 0.7.x, nothing in it touches what we
 -- rely on:
@@ -8,9 +8,14 @@
 --     sight, inside the stock bubble. sightMemo caches isCanSee / isCouldSee per lighting update with
 --     the same answers.
 --   * Lua: the dispatcher steps OnTick handlers from media/lua/server at 20 Hz in singleplayer (srvTick;
---     ours in server/ use EveryOneMinute only) and paces OnZombieUpdate handlers of far zombies (we use
---     none). LuaFrame (pacing of any handler) is off unless chosen in its menu. The other throttles name
---     their target mods; Hivelight is not one of them.
+--     ours in server/ use EveryOneMinute only) and paces OnZombieUpdate handlers of far zombies (ours is
+--     Compat/Bandits: a useless zombie counts as "special" there and is updated every frame). LuaFrame
+--     (pacing of any handler) is off unless chosen in its menu. The other throttles name their target
+--     mods; Hivelight is not one of them.
+--   * payload 52 (2026-12-07): zPace and zombieGate also update every frame a zombie the game wants at full
+--     simulation level; still nothing on sounds, hits, setUseless or teleports. Its A-Life pieces
+--     (ALifeHordePace, ALifeZombieFastPath, ALifeZombieSkip) wrap ProjectALife.HordeRelations.think
+--     and its helpers by table assignment, as Compat/ProjectALife does: the wraps chain in either order.
 -- So this module only reports: which of its switches are on this start, which Lua pieces run, so a log
 -- from a player with Chad Optimizer shows what changed under Hivelight.
 

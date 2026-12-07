@@ -51,6 +51,7 @@ local Brain = {
     DRIVE_PAST_TILES = 20,      -- asleep outdoors in sight of a player driving past: moved if this far ...
     DRIVE_SPEED_KMH = 25,       -- ... and the car this fast
     STAND_DRIVER_TILES = 120,   -- a player driving this close: a sitting zombie is moved sitting, not stood up first
+    FRESH_DRIVE_TILES = 10,     -- a newcomer in sight of a player driving past: moved if this far (test 34)
     startedAt = nil,            -- first unpaused tick
     cursor = 0,
     paused = false,             -- debug menu / self-tests
@@ -219,13 +220,14 @@ end
 -- walks to an open building if one is near.
 -- Every player who can see this zombie drives past in a car, fast, and it is not close: a sleeper standing
 -- on the road vanishing at that distance goes unnoticed, a crowd of them standing there does not (test 31).
-local function drivingPast(zombie)
+local function drivingPast(zombie, minTiles)
+    minTiles = minTiles or Brain.DRIVE_PAST_TILES
     local any = false
     for _, p in ipairs(H.players()) do
         local dist = math.sqrt((p:getX() - zombie:getX()) ^ 2 + (p:getY() - zombie:getY()) ^ 2)
         if dist < H.SIGHT.FAR then
             local v = p:getVehicle()
-            if not v or dist < Brain.DRIVE_PAST_TILES or math.abs(v:getCurrentSpeedKmHour()) < Brain.DRIVE_SPEED_KMH then
+            if not v or dist < minTiles or math.abs(v:getCurrentSpeedKmHour()) < Brain.DRIVE_SPEED_KMH then
                 return false
             end
             any = true
@@ -298,8 +300,12 @@ local function toNest(zombie, d, phase, now)
         return
     end
     -- outdoors
-    if instantAllowed(d, now) and (inGrace(now) or H.unwatched(zombie:getCurrentSquare())) then
-        local how = H.unwatchedWhy(zombie:getCurrentSquare())
+    -- a newcomer (Brain has not looked at it before) loaded in sight of a player driving fast: the game
+    -- loads zombies as the car comes, at 30 ticks a second some appear right by the road; walking to a
+    -- house in sight they saw the car and chased it (test 34: 95 walked off in sight in 10 s, 30 chased)
+    local freshPast = Brain.freshNow and drivingPast(zombie, Brain.FRESH_DRIVE_TILES)
+    if instantAllowed(d, now) and (inGrace(now) or freshPast or H.unwatched(zombie:getCurrentSquare())) then
+        local how = freshPast and "just loaded, a player drives past" or H.unwatchedWhy(zombie:getCurrentSquare())
         placeOrWait(zombie, d, now, d.state == "roam" and ("back from the night, " .. how) or how)
         return
     end
@@ -375,9 +381,19 @@ local function toStreet(zombie, d, phase, now)
     end
 end
 
+-- Zombies Brain has looked at, with where it last saw them (newcomers first, below). By position too: the
+-- game reuses zombie objects, a "new" zombie loaded ahead of a car is often an old object far away.
+local seenX = setmetatable({}, { __mode = "k" })
+local seenY = setmetatable({}, { __mode = "k" })
+
 function Brain.think(zombie, phase)
     local d = Zombies.data(zombie)
     local now = getTimestampMs()
+    Brain.thinkOne(zombie, d, phase, now)
+    seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
+end
+
+function Brain.thinkOne(zombie, d, phase, now)
     -- Asleep but we have no record: the flag is saved with the zombie and synced in MP, our data is not
     -- (loaded save, chunk reload, MP owner change), and the game reuses zombie objects without clearing
     -- it (new zombies at the edge of the loaded area arrive "asleep"). Indoors it keeps sleeping;
@@ -496,7 +512,94 @@ local function buildNearQueue(list, why)
     return true
 end
 
+-- Newcomers first: test 33, driving into the centre of Riverside, 650 zombies loaded in 10 s (961 -> 1606)
+-- and the game slowed to 34 ticks a second. The slices went on through the list in its own order,
+-- visiting sleepers already in their nests, while zombies loaded awake next to the road waited for their
+-- turn: the car came into sight first, they saw it and chased it (66 to 178 at once, 41 never visited).
+-- So every FRESH_SCAN_MS the list is scanned for zombies Brain has not looked at (or that are far from
+-- where it saw them: a reused object) within FRESH_TILES of a player, and they go first, nearest first.
+Brain.FRESH_TILES = 90
+Brain.FRESH_SCAN_MS = 300
+Brain.FRESH_MOVED_TILES = 20
+-- at most this many per scan, the nearest: test 34 had batches of 385-457 taking seconds while the car
+-- moved on, and nearer newcomers waited for the batch to end
+Brain.FRESH_BATCH = 100
+local freshQueue, freshAt, freshN, freshScanAt = nil, 1, 0, 0
+
+local function scanFresh(list, now)
+    if now - freshScanAt < Brain.FRESH_SCAN_MS then return end
+    freshScanAt = now
+    if freshQueue and freshAt <= freshN then return end    -- the last batch is not done yet
+    local px, py = {}, {}
+    for _, p in ipairs(H.players()) do
+        if p:getCurrentSquare() then px[#px + 1], py[#py + 1] = p:getX(), p:getY() end
+    end
+    if #px == 0 then return end
+    local r2, moved2 = Brain.FRESH_TILES * Brain.FRESH_TILES, Brain.FRESH_MOVED_TILES * Brain.FRESH_MOVED_TILES
+    local items = nil
+    for i = 0, list:size() - 1 do
+        local z = list:get(i)
+        local x, y = z:getX(), z:getY()
+        local sx = seenX[z]
+        local fresh = sx == nil
+        if not fresh then
+            local dx, dy = x - sx, y - seenY[z]
+            fresh = dx * dx + dy * dy > moved2
+        end
+        if fresh then
+            local best = nil
+            for k = 1, #px do
+                local dx, dy = x - px[k], y - py[k]
+                local d2 = dx * dx + dy * dy
+                if d2 <= r2 and (not best or d2 < best) then best = d2 end
+            end
+            if best then
+                items = items or {}
+                items[#items + 1] = { z = z, d2 = best }
+            end
+        end
+    end
+    if not items then return end
+    table.sort(items, function(a, b) return a.d2 < b.d2 end)
+    freshQueue, freshAt, freshN = {}, 1, math.min(#items, Brain.FRESH_BATCH)
+    for i = 1, freshN do freshQueue[i] = items[i].z end
+    if #items >= 50 then
+        H.debug("brain", string.format("newcomers first: %d zombies Brain has not seen yet within %d tiles of players, nearest %.0f tiles, the nearest %d now",
+            #items, Brain.FRESH_TILES, math.sqrt(items[1].d2), freshN))
+    end
+end
+
+-- Runs queue entries from at to n, at most max of them and within the tick's budget; returns the new at
+-- and how many were run
+local function runQueue(queue, at, n, max, phase, start, counter)
+    local k = 0
+    while at <= n and k < max do
+        local zombie = queue[at]
+        queue[at] = nil
+        at, k = at + 1, k + 1
+        if not zombie:isDead() and Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
+            if counter then count(counter) end
+            H.try("Brain.think", Brain.think, zombie, phase)
+        else
+            -- not ours (a bandit, another owner): seen, or it would be queued again at every scan
+            seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
+        end
+        if getTimestampMs() - start >= Brain.BUDGET_MS then break end
+    end
+    return at, k
+end
+
 local function nearFirst(list, phase, start)
+    scanFresh(list, start)
+    -- fewer than PLACES_PER_TICK: each of these may take a move, the regular slice keeps one
+    local k = 0
+    if freshQueue then
+        Brain.freshNow = true
+        freshAt, k = runQueue(freshQueue, freshAt, freshN, Brain.PLACES_PER_TICK - 1, phase, start, "newcomers handled first")
+        Brain.freshNow = false
+        if freshAt > freshN then freshQueue = nil end
+        if getTimestampMs() - start >= Brain.BUDGET_MS then return end
+    end
     if not nearGraceDone and inGrace(start) then
         nearGraceDone = buildNearQueue(list, "game start")
     end
@@ -507,17 +610,7 @@ local function nearFirst(list, phase, start)
         end
     end
     if not nearQueue then return end
-    -- fewer than PLACES_PER_TICK: each of these may take a move, the regular slice keeps one
-    local k = 0
-    while nearAt <= nearN and k < Brain.PLACES_PER_TICK - 1 do
-        local zombie = nearQueue[nearAt]
-        nearQueue[nearAt] = nil
-        nearAt, k = nearAt + 1, k + 1
-        if not zombie:isDead() and Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
-            H.try("Brain.think", Brain.think, zombie, phase)
-        end
-        if getTimestampMs() - start >= Brain.BUDGET_MS then break end
-    end
+    nearAt = runQueue(nearQueue, nearAt, nearN, Brain.PLACES_PER_TICK - 1 - k, phase, start)
     if nearAt > nearN then
         H.debug("brain", "nearest first (" .. tostring(nearWhy) .. "): done")
         nearQueue = nil

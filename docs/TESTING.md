@@ -113,10 +113,10 @@ Chad Optimizer включается со второго запуска посл�
 - Ночью в домах встречаются спящие (в режиме Show zombie states они так и подписаны), от шума и фонаря они просыпаются как днём.
 - С настройкой 0 выходят все, как раньше.
 
-## Езда на машине (тест 31: толпы спящих; тест 32: поднятые сидящие на виду; оба исправлены в 0.7.0)
+## Езда на машине (тест 31: толпы спящих; 32: поднятые сидящие на виду; 33–34: новые зомби в центре города; исправлено в 0.7.0)
 
 - Днём, на обычной скорости, включить «Show zombie states on screen» и быстро проехать через город (Мулдро, Риверсайд) 1–2 минуты, потом медленнее.
-- В логе смотреть: `[street]` (зомби на улице днём у игрока), `asleep outdoors in sight, waits until unseen`, `no room loaded near it yet`, `placed after waiting for a room`, `asleep outdoors, a player drives past`, `sitting: moved sitting, a player drives close`, `stood up to be moved, came into sight`, `ticks over the time budget` в `brain:`, `[perf]`.
+- В логе смотреть: `[street]` (зомби на улице днём у игрока), `asleep outdoors in sight, waits until unseen`, `no room loaded near it yet`, `placed after waiting for a room`, `asleep outdoors, a player drives past`, `sitting: moved sitting, a player drives close`, `stood up to be moved, came into sight`, `newcomers handled first`, `just loaded, a player drives past`, `newcomers first: ...`, `ticks over the time budget` в `brain:`, `[perf]`.
 - Claude смотрит и дальние зомби (до 80–100 клеток), а не только в 35: толпы появляются у края загруженной области.
 - Хорошо: на улицах впереди почти нет стоящих зомби, `asleep outdoors in sight` единицы, а не десятки за 10 с.
 

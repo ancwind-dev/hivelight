@@ -121,9 +121,11 @@ local function calls(o, m)
     local okCall, v = pcall(function() return o[m](o) end)
     return okCall and v == true
 end
--- Ordinary car sounds wake sleepers indoors only this close (test 43: a car idling 5-8 tiles from two
--- small roadside buildings packed with sleepers woke 43 of them, 14 came out and chased it).
-Wake.VEHICLE_INDOOR_TILES = 4
+-- Ordinary car sounds wake sleepers only this close, indoors and out (test 43: a car idling 5-8 tiles
+-- from two small roadside buildings packed with sleepers woke 43 of them, 14 came out and chased it;
+-- test 45, Louisville road: hundreds asleep on the road with every room near full, the engine woke 574
+-- of those standing outdoors, up to 275 chased the car at once).
+Wake.VEHICLE_SLEEPER_TILES = 4
 -- returns the radius and whether it is an ordinary car sound (not horn, alarm or siren)
 local function vehicleRadius(source, radius)
     if not radius or not instanceof(source, "BaseVehicle") then return radius, false end
@@ -187,7 +189,7 @@ local function onSound(x, y, z, radius, volume, source)
             local zsq = zombie:getCurrentSquare()
             if math.floor(zombie:getZ()) ~= z then r = r * Wake.MUFFLED end
             if zsq and zsq:getBuilding() ~= soundBuilding then r = r * Wake.MUFFLED end
-            if ordinaryCar and zsq and zsq:getBuilding() then r = math.min(r, Wake.VEHICLE_INDOOR_TILES) end
+            if ordinaryCar then r = math.min(r, Wake.VEHICLE_SLEEPER_TILES) end
             local dist = math.sqrt(dx * dx + dy * dy)
             -- certain near the source, unlikely at the edge of the range
             if dist <= r and ZombRandFloat(0, 1) < 1 - 0.7 * dist / r then

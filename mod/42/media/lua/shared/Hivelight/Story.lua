@@ -18,7 +18,8 @@ local Story = {
     SCENE_MS = 10000,
     PLAYER_MS = 1000,
     AROUND = 35,                -- tiles around the player the scene describes
-    TELEPORT_TILES = 25,        -- moved more than this in PLAYER_MS: a teleport (or a very fast car)
+    TELEPORT_TILES = 25,        -- moved more than this in PLAYER_MS: a teleport
+    TELEPORT_TILES_DRIVING = 60, -- the same, both times in a car (120 km/h is ~34 tiles a second)
     phaseStartReal = nil,
     phaseStartClock = nil,
     street = {},                -- this phase: zombie key -> reason, awake on the street near a player by day
@@ -116,7 +117,9 @@ local function checkPlayers()
             if old.vehicle ~= cur.vehicle then H.info("player", name .. (cur.vehicle and " got into a vehicle" or " got out of a vehicle")) end
             if cur.dead and not old.dead then H.info("player", name .. " DIED") end
             local jump = math.sqrt((cur.x - old.x) ^ 2 + (cur.y - old.y) ^ 2)
-            if jump > Story.TELEPORT_TILES then
+            -- a car does up to ~34 tiles a second (test 45: 403 false "teleports" on a drive at 120 km/h)
+            local limit = (cur.vehicle and old.vehicle) and Story.TELEPORT_TILES_DRIVING or Story.TELEPORT_TILES
+            if jump > limit then
                 H.info("player", string.format("%s moved %.0f tiles in %.0f s (teleport?): %.0f,%.0f -> %.0f,%.0f", name, jump,
                     Story.PLAYER_MS / 1000, old.x, old.y, cur.x, cur.y))
             end

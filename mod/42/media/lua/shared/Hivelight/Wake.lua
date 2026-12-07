@@ -121,23 +121,29 @@ local function calls(o, m)
     local okCall, v = pcall(function() return o[m](o) end)
     return okCall and v == true
 end
+-- Ordinary car sounds wake sleepers indoors only this close (test 43: a car idling 5-8 tiles from two
+-- small roadside buildings packed with sleepers woke 43 of them, 14 came out and chased it).
+Wake.VEHICLE_INDOOR_TILES = 4
+-- returns the radius and whether it is an ordinary car sound (not horn, alarm or siren)
 local function vehicleRadius(source, radius)
-    if not radius or radius <= Wake.VEHICLE_RADIUS or not instanceof(source, "BaseVehicle") then return radius end
+    if not radius or not instanceof(source, "BaseVehicle") then return radius, false end
     if calls(source, "isHornSounding") or calls(source, "isAlarmSounding") or calls(source, "isSirening") then
-        return radius
+        return radius, false
     end
+    if radius <= Wake.VEHICLE_RADIUS then return radius, true end
     Brain.count("vehicle sound: wake radius capped to " .. Wake.VEHICLE_RADIUS)
-    return Wake.VEHICLE_RADIUS
+    return Wake.VEHICLE_RADIUS, true
 end
 
 local function onSound(x, y, z, radius, volume, source)
     if not Config.get("Enabled") or not Config.get("WakeOnNoise") or isServer() then return end
     if Brain.paused or not x or not y then return end
     x, y, z = math.floor(x), math.floor(y), math.floor(z or 0)
+    local ordinaryCar = false
     if source then
         if instanceof(source, "IsoZombie") or instanceof(source, "IsoWaveSignal") then return end
         if instanceof(source, "IsoPlayer") and quietPlayer(source) then return end
-        radius = vehicleRadius(source, radius)
+        radius, ordinaryCar = vehicleRadius(source, radius)
     end
     local now = getTimestampMs()
     -- a moving source (a car: test 31 had 64 engine sounds a second, each a new place, every one went
@@ -181,6 +187,7 @@ local function onSound(x, y, z, radius, volume, source)
             local zsq = zombie:getCurrentSquare()
             if math.floor(zombie:getZ()) ~= z then r = r * Wake.MUFFLED end
             if zsq and zsq:getBuilding() ~= soundBuilding then r = r * Wake.MUFFLED end
+            if ordinaryCar and zsq and zsq:getBuilding() then r = math.min(r, Wake.VEHICLE_INDOOR_TILES) end
             local dist = math.sqrt(dx * dx + dy * dy)
             -- certain near the source, unlikely at the edge of the range
             if dist <= r and ZombRandFloat(0, 1) < 1 - 0.7 * dist / r then

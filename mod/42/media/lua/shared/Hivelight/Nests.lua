@@ -110,8 +110,8 @@ function Nests.cacheText()
     local st = Nests.stats
     local bad, now = 0, getTimestampMs()
     for _, b in pairs(badRooms) do if b.untilMs > now and b.why == "blocked" then bad = bad + 1 end end
-    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d), packed at once in a full area %d",
-        areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad, st.packedFast or 0)
+    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d), packed at once in a full area %d, rooms with no way in %d",
+        areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad, st.packedFast or 0, st.sealed or 0)
 end
 
 local function clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
@@ -455,6 +455,54 @@ local function freeSquareIn(room, stack)
     return nil, loaded and "blocked" or "unloaded"
 end
 
+-- A room with no way in or out: no door, window, window frame, low fence, opening or stairs on its
+-- edge (pillars, voids between walls, sealed spaces; the maps often call them "empty"). Test 43 put
+-- 166 zombies into such rooms; the tester saw one inside a solid pillar. They are never nests.
+-- Cached: open for good, sealed for SEALED_MS (a player may break a wall). nil while not loaded.
+Nests.SEALED_MS = 10 * 60 * 1000
+local sealedRooms = {}          -- RoomDef id -> { open = bool, untilMs }
+local SIDES = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+function Nests.roomSealed(room)
+    local key = room:getIDString()
+    local c = sealedRooms[key]
+    local now = getTimestampMs()
+    if c and (c.open or now < c.untilMs) then return not c.open end
+    local rects = room:getRects()
+    local n = rects and rects:size() or 0
+    if n == 0 then return nil end
+    local cell, z = getCell(), room:getZ()
+    for i = 0, n - 1 do
+        local r = rects:get(i)
+        local x1, y1 = r:getX(), r:getY()
+        local x2, y2 = x1 + math.max(1, r:getW()) - 1, y1 + math.max(1, r:getH()) - 1
+        for x = x1, x2 do
+            for y = y1, y2 do
+                if x == x1 or x == x2 or y == y1 or y == y2 then
+                    local sq = cell:getGridSquare(x, y, z)
+                    if not sq then return nil end           -- not loaded: unknown, not cached
+                    if sq:HasStairs() then
+                        sealedRooms[key] = { open = true }
+                        return false
+                    end
+                    local own = sq:getRoom()
+                    for _, d in ipairs(SIDES) do
+                        local nb = cell:getGridSquare(x + d[1], y + d[2], z)
+                        if nb and nb:getRoom() ~= own and (not sq:isBlockedTo(nb) or sq:getDoorTo(nb)
+                            or sq:getWindowTo(nb) or sq:getWindowFrameTo(nb) or sq:getHoppableTo(nb)) then
+                            sealedRooms[key] = { open = true }
+                            return false
+                        end
+                    end
+                end
+            end
+        end
+    end
+    sealedRooms[key] = { open = false, untilMs = now + Nests.SEALED_MS }
+    Nests.stats.sealed = (Nests.stats.sealed or 0) + 1
+    H.debug("nest", string.format("room '%s' (%s) has no way in or out: never a nest", tostring(room:getName()), key))
+    return true
+end
+
 function Nests.roomCapacity(room)
     local key = room:getIDString()
     local cap = capacities[key]
@@ -617,7 +665,7 @@ roomSpotIn = function(x, y, ok, r, first, packed)
     if first > last then return nil, "no more buildings within " .. r .. " tiles", #list end
     local counts = roomCounts()
     local now = getTimestampMs()
-    local tried, unloaded, blocked, full, seen, refused = 0, 0, 0, 0, 0, 0
+    local tried, unloaded, blocked, full, seen, refused, sealed = 0, 0, 0, 0, 0, 0, 0
     for pass = 1, 2 do
         local limit = pass == 1 and 1 or (packed and math.huge or Nests.OVERFILL)
         for i = first, last do
@@ -632,6 +680,8 @@ roomSpotIn = function(x, y, ok, r, first, packed)
                 tried = tried + 1
                 if (counts[key] or 0) >= Nests.roomCapacity(room) * limit then
                     full = full + 1
+                elseif sealedRooms[key] and not sealedRooms[key].open and now < sealedRooms[key].untilMs then
+                    sealed = sealed + 1
                 elseif badRooms[key] and now < badRooms[key].untilMs
                     and not (packed and pass == 2 and badRooms[key].why == "blocked") then
                     -- (a room with no empty tile is still tried when packing: its tiles may be shared)
@@ -651,6 +701,8 @@ roomSpotIn = function(x, y, ok, r, first, packed)
                         badRooms[key] = { untilMs = now + (blockedNow and Nests.BAD_ROOM_MS or Nests.UNLOADED_ROOM_MS),
                             why = blockedNow and "blocked" or "unloaded" }
                         if why == "blocked" then blocked = blocked + 1 else unloaded = unloaded + 1 end
+                    elseif Nests.roomSealed(room) then
+                        sealed = sealed + 1
                     elseif not ok(sq) then
                         seen = seen + 1
                     elseif not placeAllowed(sq) then
@@ -667,8 +719,8 @@ roomSpotIn = function(x, y, ok, r, first, packed)
     end
     if unloaded > 0 then Nests.lastUnloadedOnly = true
     elseif Nests.lastUnloadedOnly == nil and blocked + full + seen + refused > 0 then Nests.lastUnloadedOnly = false end
-    return nil, string.format("%d buildings, %d room tries: not loaded %d, no free square %d, full %d, in sight %d, refused by another mod %d",
-        last - first + 1, tried, unloaded, blocked, full, seen, refused), #list
+    return nil, string.format("%d buildings, %d room tries: not loaded %d, no free square %d, full %d, in sight %d, refused by another mod %d, no way in %d",
+        last - first + 1, tried, unloaded, blocked, full, seen, refused, sealed), #list
 end
 
 local function streetTile(x, y, rmin, rmax, awayX, awayY, ok)

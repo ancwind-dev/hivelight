@@ -36,7 +36,7 @@ local H = Hivelight
 local Config, Bus, Phase, State, Zombies = H.Config, H.Bus, H.Phase, H.State, H.Zombies
 
 local Brain = {
-    SLICE_MIN = 40,             -- zombies checked per tick, at least ...
+    SLICE_MIN = 16,             -- zombies checked per tick, at least ... (40 visited 70 zombies ~140 times a second)
     SLICE_ROUND_TICKS = 20,     -- ... and enough to visit every zombie within this many ticks
     BUDGET_MS = 2,              -- but stop for this tick after this much real time
     STARTS_MIN = 4,             -- new walks (pathfinding) per second, at least ...
@@ -63,6 +63,7 @@ local Brain = {
     UNLOADED_TRIES = 20,        -- ... this many times, then as above
     HIBERNATE_AFTER_UNLOADED = 2, -- no room (Hibernate on): out of the world at once, but rooms only not loaded
     HIBERNATE_WAIT_TILES = 50,  -- yet and farther than this from players: this many retries first
+    HIBERNATE_GRACE_TRIES = 3,  -- in the start grace: hibernate after this many tries with rooms not loaded
     DRIVE_PAST_TILES = 20,      -- asleep outdoors in sight of a player driving past: moved if this far ...
     DRIVE_SPEED_KMH = 25,       -- ... and the car this fast
     STAND_DRIVER_TILES = 120,   -- a player driving this close: a sitting zombie is moved sitting, not stood up first
@@ -214,7 +215,12 @@ local function placeOrWait(zombie, d, now, why)
     -- load before the player comes close (most "placed after waiting for a room" in towns).
     local waitFirst = H.Nests.lastUnloadedOnly and (d.unloadedTries or 0) < Brain.HIBERNATE_AFTER_UNLOADED
         and H.nearestPlayerDist(zombie:getX(), zombie:getY()) > Brain.HIBERNATE_WAIT_TILES
-    if not done and not grace and not waitFirst and H.Hibernate.allowed(zombie) then
+    -- In the start grace the world is still loading: rooms near the start came in only 15-20 s later
+    -- (test 43: 64 zombies waited on the street, 10 of them were still in sight when the grace ended and
+    -- stood there until the player walked away). A few tries, then hibernate, while the screen fades in.
+    local graceHibernate = grace and (d.unloadedTries or 0) >= Brain.HIBERNATE_GRACE_TRIES
+        and H.nearestPlayerDist(zombie:getX(), zombie:getY()) >= H.SIGHT.NEAR
+    if not done and (not grace or graceHibernate) and not waitFirst and H.Hibernate.allowed(zombie) then
         H.Hibernate.put(zombie, why .. ": " .. tostring(reason))
         count("hibernated: no room near, back at dusk")
         return true
@@ -277,8 +283,27 @@ local function drivingPast(zombie, minTiles)
     return any
 end
 
+-- Indoors, but in a room with no way in or out (Nests.roomSealed): the game spawns zombies there too,
+-- and older versions put them there (test 43, a zombie inside a pillar). Handled like one outdoors.
+local function inSealedRoom(zombie)
+    local sq = zombie:getCurrentSquare()
+    local room = sq and sq:getRoom()
+    local def = room and room:getRoomDef()
+    return def ~= nil and H.Nests.roomSealed(def) == true
+end
+local function properlyIndoors(zombie)
+    return indoors(zombie) and not inSealedRoom(zombie)
+end
+
 local function recheck(zombie, d, phase, now)
-    if indoors(zombie) or zombie:getTarget() or d.providedNest then return end
+    if zombie:getTarget() or d.providedNest then return end
+    if indoors(zombie) then
+        if not inSealedRoom(zombie) then return end
+        if instantAllowed(d, now) and H.unwatched(zombie:getCurrentSquare()) then
+            placeOrWait(zombie, d, now, "asleep in a room with no way in or out")
+        end
+        return
+    end
     if instantAllowed(d, now) and H.unwatched(zombie:getCurrentSquare()) then
         placeOrWait(zombie, d, now, "asleep outdoors, " .. H.unwatchedWhy(zombie:getCurrentSquare()))
         return
@@ -331,7 +356,7 @@ local function toNest(zombie, d, phase, now)
         count("sleep vetoed")
         return
     end
-    if indoors(zombie) then
+    if properlyIndoors(zombie) then
         if Zombies.isSitting(zombie) then
             Zombies.sleep(zombie, "sitting: resting in place, indoors")
         else
@@ -357,6 +382,16 @@ local function toNest(zombie, d, phase, now)
     if zombie:isUseless() then
         -- asleep (waiting for a room, or loaded asleep) and in sight: never wake it in front of the player
         countOnce(d, "asleep outdoors in sight, waits until unseen")
+        return
+    end
+    -- Made real by the game awake, in sight, by day (popman spawns 30-35 tiles away): asleep where it
+    -- stands, moved once unseen. Test 43: two such zombies walked 34 tiles in front of the player to the
+    -- house next to them ("nest 1/2" on screen). Zombies already placed once (woken ones) still walk home.
+    if phase == Phase.DAY and not d.placeDone and instantAllowed(d, now) then
+        zombie:setUseless(true)
+        Zombies.stopMoving(zombie)
+        d.adopted, d.waitAsleep = true, true
+        countOnce(d, "appeared awake in sight: asleep where it stands until unseen")
         return
     end
     d.placeDone = true      -- seen awake: it walks, and StartInNests no longer applies to it

@@ -1,4 +1,4 @@
--- Compatibility: Chad Optimizer (Workshop 3850632691, mod id ChadOptimizer, checked against payloads 49 and 52).
+-- Compatibility: Chad Optimizer (Workshop 3850632691, mod id ChadOptimizer, checked against payloads 49, 52, 58 and 62).
 -- A performance mod: a Java agent (loaded through ZombieBuddy or its installer) patches the game, and
 -- Lua pieces pace other mods' event handlers. Read for Hivelight 0.7.x, nothing in it touches what we
 -- rely on:

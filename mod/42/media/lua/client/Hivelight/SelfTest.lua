@@ -386,6 +386,11 @@ local function finish()
     end
     local text = "SELF-TEST RESULT: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing tested")
     H.info("test", text)
+    -- errors Hivelight caught this session (H.try), any place: a self-test can pass while a handler fails
+    local errs = {}
+    for where, n in pairs(H.errorCounts()) do errs[#errs + 1] = where .. " " .. n end
+    table.sort(errs)
+    H.info("test", "errors caught this session: " .. (#errs > 0 and table.concat(errs, ", ") or "none"))
     say(text)
     restore("self-test finished")
     Test.running = false

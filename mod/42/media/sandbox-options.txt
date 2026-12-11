@@ -124,6 +124,14 @@ option Hivelight.SitToSleep
     translation = Hivelight_SitToSleep,
 }
 
+option Hivelight.LieOutdoors
+{
+    type = boolean,
+    default = true,
+    page = Hivelight,
+    translation = Hivelight_LieOutdoors,
+}
+
 option Hivelight.StayInsideAtNight
 {
     type = integer,

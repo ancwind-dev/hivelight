@@ -75,14 +75,90 @@ function Zombies.isSitting(zombie)
     return st ~= nil and string.find(tostring(st), "Sitting") ~= nil
 end
 
+-- Lying (sandbox LieOutdoors): by day a zombie asleep on the street lies on the ground like the dead
+-- around it, instead of standing (test 45, the road into Louisville: every room near full, hundreds stood
+-- asleep on the road in sight of the car, "a huge number of zombies on the streets").
+-- The game's own "fake dead" (FakeDeadZombieState, animation "fakedead": the floor pose at speed 0, still
+-- as a corpse). Test 46 used ZombieOnGroundState (after a knock-down) with its get-up timer far ahead: the
+-- tester saw them "lying, but moving" (that pose plays at speed 0.8).
+-- Only ever from SITTING (ZombieSittingState, on the floor): the graph then goes "sitting" -> "fakedead"
+-- directly. Test 47 set fake dead on standing zombies: the graph took "falldown-fakedead" (the death fall,
+-- with a ragdoll), the bodies flew across the screen when moved, and 95 zombies DIED: a fake dead zombie
+-- that ends up in ZombieOnGroundState (after a fall, or with a ragdoll) is killed by its enter()/execute().
+-- So: sit down first (setSitAgainstWall, as indoors), next look sitting -> fake dead. Fake dead cleared ->
+-- "onground" -> it gets up 1-3 s later. A fake dead zombie attacks only with a target, a useless one has
+-- none. Ours = fake dead and useless (both saved with the zombie, so this holds after a reload).
+Zombies.lieChecks = setmetatable({}, { __mode = "k" })
+
+function Zombies.isLying(zombie)
+    if not zombie:isFakeDead() then return false end
+    local d = zombie:getModData()[MD_KEY]
+    return zombie:isUseless() or (d ~= nil and d.lying == true)
+end
+
+-- One step towards lying: "lying" (it lies), "sitting" (sat down / sitting down, call again later), nil
+-- (it cannot: stairs).
+function Zombies.lieDown(zombie)
+    local st = tostring(zombie:getCurrentStateName())
+    if zombie:isFakeDead() then
+        -- the sitting flag is cleared once it lies (the graph is past "sitting" by then)
+        if zombie:isSitAgainstWall() and string.find(st, "FakeDead") then zombie:setSitAgainstWall(false) end
+        return "lying"
+    end
+    if zombie:isSitAgainstWall() and zombie:isOnFloor() and string.find(st, "Sitting") then
+        zombie:setFallOnFront(ZombRand(2) == 0)
+        zombie:setFakeDead(true)
+        if not zombie:isFakeDead() then return nil end      -- refused on stairs
+        Zombies.data(zombie).lying = true
+        Zombies.lieChecks[zombie] = getTimestampMs() + 3000
+        return "lying"
+    end
+    if not zombie:isSitAgainstWall() then zombie:setSitAgainstWall(true) end
+    return "sitting"
+end
+
+-- Gets up the way a knocked-down zombie does (the game's animation, fine in sight).
+function Zombies.getUp(zombie)
+    local d = Zombies.data(zombie)
+    if d.lieSat and not Zombies.isLying(zombie) then
+        -- sat down on the street to lie, not lying yet: stand up from sitting
+        d.lieSat = nil
+        if Zombies.isSitting(zombie) then
+            zombie:setTurnAlertedValues(math.floor(zombie:getX()) + 1, math.floor(zombie:getY()))
+        end
+        return
+    end
+    if not Zombies.isLying(zombie) then return end
+    d.lying, d.lieSat = nil, nil
+    zombie:setSitAgainstWall(false)
+    zombie:setFakeDead(false)
+    zombie:setOnFloor(true)     -- "fakedead" -> "onground" needs it: from there the game stands it up
+end
+
 -- In the middle of something that must not be cut short: thumping, climbing, lunging, falling, getting up.
+-- Burning (put to sleep in a house it sets the house on fire, moved it carries the fire), held by a player
+-- or holding someone (B42 grapple). The grapple methods are checked once: older builds may lack them.
+local grapple = nil
+local function heldOrBurning(zombie)
+    if zombie:isOnFire() then return true end
+    if grapple == nil then
+        grapple = pcall(function() return zombie:isBeingGrappled() or zombie:isGrappling() end)
+    end
+    return grapple and (zombie:isBeingGrappled() or zombie:isGrappling())
+end
+
 function Zombies.isBusy(zombie)
+    if Zombies.isLying(zombie) then return false end     -- our sleeper lying on the street, not knocked down
+    if heldOrBurning(zombie) then return true end
     local st = tostring(zombie:getCurrentStateName())
     -- not Thump: a thump lasts until the door breaks (test 13: zombie#496, back from the night, thumped an
     -- inner door of the police station all morning and was never put to sleep); sleep stops it (stopMoving)
     return string.find(st, "Climb") or string.find(st, "Lunge") or string.find(st, "Attack")
         or string.find(st, "Fall") or string.find(st, "GetUp") or string.find(st, "Stagger") or string.find(st, "OnGround")
         or string.find(st, "HitReaction") or string.find(st, "Smash") or string.find(st, "ForceOpen")
+        -- rising from a corpse, thrown by a player, hit by a car, bumped, walked into a wall, going down to crawl
+        or string.find(st, "Reanimate") or string.find(st, "Grappled") or string.find(st, "VehicleCollision")
+        or string.find(st, "Bumped") or string.find(st, "CollideWithWall") or string.find(st, "GetDown")
 end
 
 -- Stop whatever the zombie is doing: path, walk, thump. setUseless does not: test 12 zombie#688 was
@@ -241,8 +317,10 @@ function Zombies.sleep(zombie, why)
     local ok, pose = pcall(sitDown, zombie, d)
     if not ok then H.warn("pose", "sitting down failed: " .. tostring(pose)) pose = nil end
     if pose and pose ~= "already sitting" and H.Brain then H.Brain.count("asleep sitting against a wall") end
-    H.debug("zombie", "sleep (" .. tostring(why) .. "): useless " .. tostring(before) .. " -> "
-        .. tostring(zombie:isUseless()) .. (pose and (", " .. pose) or "") .. " | " .. H.describe(zombie))
+    if H.Log.verbose() then
+        H.debug("zombie", "sleep (" .. tostring(why) .. "): useless " .. tostring(before) .. " -> "
+            .. tostring(zombie:isUseless()) .. (pose and (", " .. pose) or "") .. " | " .. H.describe(zombie))
+    end
     Zombies.storyEnd(zombie, "ASLEEP " .. (Zombies.isIndoors(zombie) and "indoors" or "OUTDOORS") .. " (" .. tostring(why) .. ")")
     Bus.emit("ZombieSleep", zombie)
 end
@@ -253,6 +331,7 @@ function Zombies.wake(zombie, reason, trigger)
     local wasAsleep = zombie:isUseless()
     if Zombies.homing[zombie] then Zombies.storyEnd(zombie, "woken: " .. tostring(reason)) end
     Zombies.homing[zombie] = nil
+    Zombies.getUp(zombie)      -- first: lying is told by the sleep flag
     zombie:setUseless(false)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason = "awake", nil
@@ -273,12 +352,13 @@ end
 -- Night: stop controlling the zombie, it behaves like a vanilla zombie until the next day.
 function Zombies.release(zombie, why)
     Zombies.homing[zombie] = nil
+    Zombies.getUp(zombie)
     zombie:setUseless(false)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason = "roam", nil
     d.woken, d.wokenUntil, d.placeTries, d.placeRetryAt, d.providedNest = nil, nil, nil, nil, nil
     d.waitAsleep = nil
-    H.debug("zombie", "released to roam (" .. tostring(why) .. ") | " .. H.describe(zombie))
+    if H.Log.verbose() then H.debug("zombie", "released to roam (" .. tostring(why) .. ") | " .. H.describe(zombie)) end
     Zombies.storyEnd(zombie, "ROAMING (" .. tostring(why) .. ")")
 end
 
@@ -292,8 +372,16 @@ end
 
 local function startLeg(zombie, h, why)
     local leg = h.plan.legs[h.leg]
+    local lying = Zombies.isLying(zombie)
     zombie:setUseless(false)
     h.lastX, h.lastY, h.stuck = zombie:getX(), zombie:getY(), 0
+    if lying then
+        Zombies.data(zombie).lying = true
+        Zombies.getUp(zombie)
+        h.getUpUntil = getTimestampMs() + Zombies.GETUP_MS
+        Zombies.story(zombie, "lying, getting up")
+        return
+    end
     if Zombies.isSitting(zombie) then
         -- make it stand up first (the same call the game uses when a zombie turns to a sound)
         zombie:setTurnAlertedValues(leg.x, leg.y)
@@ -406,6 +494,15 @@ end
 
 -- 3 s after sitting a zombie down: is it really sitting? (the log says what the game made of it)
 Zombies.poseChecks = setmetatable({}, { __mode = "k" })
+
+-- The game made a new zombie out of this object (OnZombieCreate; it reuses unloaded ones): drop what we
+-- keep by the object for the zombie it was, a walk above all (it would go on walking the old one's way).
+function Zombies.forget(zombie)
+    Zombies.homing[zombie] = nil
+    Zombies.lieChecks[zombie] = nil
+    Zombies.poseChecks[zombie] = nil
+    stories[zombie] = nil
+end
 local function checkPoses(now)
     for zombie, at in pairs(Zombies.poseChecks) do
         if now >= at then
@@ -415,6 +512,19 @@ local function checkPoses(now)
                 .. ": sitAgainstWall " .. tostring(zombie:isSitAgainstWall()) .. ", onFloor " .. tostring(zombie:isOnFloor())
                 .. ", state " .. tostring(zombie:getCurrentStateName()) .. " | " .. H.describe(zombie))
             if H.Brain then H.Brain.count(ok and "pose check: sitting" or "pose check: NOT sitting") end
+        end
+    end
+    for zombie, at in pairs(Zombies.lieChecks) do
+        if now >= at then
+            Zombies.lieChecks[zombie] = nil
+            local d = zombie:getModData()[MD_KEY]
+            if d and d.lying then
+                local ok = zombie:isFakeDead() and zombie:isOnFloor() and string.find(tostring(zombie:getCurrentStateName()), "FakeDead") ~= nil
+                H.debug("pose", H.zid(zombie) .. (ok and " lies: OK" or " does NOT lie") .. ": fakeDead "
+                    .. tostring(zombie:isFakeDead()) .. ", onFloor " .. tostring(zombie:isOnFloor())
+                    .. ", state " .. tostring(zombie:getCurrentStateName()) .. " | " .. H.describe(zombie))
+                if H.Brain then H.Brain.count(ok and "pose check: lying" or "pose check: NOT lying") end
+            end
         end
     end
 end
@@ -451,8 +561,10 @@ local function updateHoming()
             local busy = string.find(stateName, "Climb") or string.find(stateName, "Fall") or string.find(stateName, "Stagger") or string.find(stateName, "GetUp")
                 or string.find(stateName, "Thump")
             if not string.find(stateName, "Thump") then h.thumpStart = nil end
-            H.trace("homing", H.zid(zombie) .. string.format(" leg %d dist %.1f moved %.2f stuck %ds goal %s ours %s | ",
-                h.leg, dist, step, h.stuck, tostring(hasGoal), tostring(ours)) .. H.describe(zombie))
+            if H.Log.verbose() then
+                H.trace("homing", H.zid(zombie) .. string.format(" leg %d dist %.1f moved %.2f stuck %ds goal %s ours %s | ",
+                    h.leg, dist, step, h.stuck, tostring(hasGoal), tostring(ours)) .. H.describe(zombie))
+            end
 
             if not h.bestDist or dist < h.bestDist - 1 then
                 h.bestDist, h.progressAt, h.hijacks, h.retries = dist, now, 0, 0
@@ -613,6 +725,8 @@ local function teleport(zombie, sq)
     zombie:setLastY(ty + 0.5)
     zombie:setCurrent(sq)
     zombie:setMovingSquareNow()
+    -- lying on the street: it gets up where it was moved to (nobody sees it), in 1-3 s
+    Zombies.getUp(zombie)
     return sq:getMovingObjects():contains(zombie)
 end
 
@@ -625,9 +739,11 @@ function Zombies.placeInNest(zombie, why, ok, mayPack)
     local listed = teleport(zombie, sq)
     -- a provided nest may be outdoors: Brain must not move the zombie "into a building" from there
     Zombies.data(zombie).providedNest = provider
-    H.debug("place", string.format("%s INTO NEST %.1f,%.1f,%d -> %d,%d,%d room '%s' of %s (%.0f tiles) [%s]%s",
-        H.zid(zombie), fromX, fromY, fromZ, tx, ty, tz, tostring(roomName), def and def:getIDString() or "no building",
-        math.sqrt((tx - fromX) ^ 2 + (ty - fromY) ^ 2), why, listed and "" or " NOT LISTED ON THE NEW SQUARE"))
+    if H.Log.verbose() then
+        H.debug("place", string.format("%s INTO NEST %.1f,%.1f,%d -> %d,%d,%d room '%s' of %s (%.0f tiles) [%s]%s",
+            H.zid(zombie), fromX, fromY, fromZ, tx, ty, tz, tostring(roomName), def and def:getIDString() or "no building",
+            math.sqrt((tx - fromX) ^ 2 + (ty - fromY) ^ 2), why, listed and "" or " NOT LISTED ON THE NEW SQUARE"))
+    end
     if Zombies.homing[zombie] then Zombies.story(zombie, "moved into room '" .. tostring(roomName) .. "' (" .. why .. ")") end
     Zombies.sleep(zombie, "placed in a nest (" .. why .. ")")
     return true
@@ -639,9 +755,11 @@ function Zombies.placeOutside(zombie, why, ok)
     if not tx then return false, "no free unseen street tile within 20 tiles" end
     local fromX, fromY, fromZ = zombie:getX(), zombie:getY(), math.floor(zombie:getZ())
     local listed = teleport(zombie, sq)
-    H.debug("place", string.format("%s OUT TO STREET %.1f,%.1f,%d -> %d,%d,0 (%.0f tiles) [%s]%s", H.zid(zombie),
-        fromX, fromY, fromZ, tx, ty, math.sqrt((tx - fromX) ^ 2 + (ty - fromY) ^ 2), why,
-        listed and "" or " NOT LISTED ON THE NEW SQUARE"))
+    if H.Log.verbose() then
+        H.debug("place", string.format("%s OUT TO STREET %.1f,%.1f,%d -> %d,%d,0 (%.0f tiles) [%s]%s", H.zid(zombie),
+            fromX, fromY, fromZ, tx, ty, math.sqrt((tx - fromX) ^ 2 + (ty - fromY) ^ 2), why,
+            listed and "" or " NOT LISTED ON THE NEW SQUARE"))
+    end
     if Zombies.homing[zombie] then Zombies.story(zombie, "moved out to the street (" .. why .. ")") end
     Zombies.release(zombie, "placed outside (" .. why .. ")")
     return true

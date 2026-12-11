@@ -5,10 +5,13 @@
 --   Hivelight.Compat.define({
 --       id = "Bandits",                    -- name for logs
 --       mods = { "Bandits", "BanditsB42" },-- runs if ANY of these mod ids is active
+--       detect = function() ... end,       -- optional: or if this returns true (a Java mod installed into
+--                                          -- the game folder, whose mod id is disabled again after install)
 --       init = function(API) ... end,      -- API = Hivelight.API
 --   })
 --
--- init runs once per Lua state, after every mod's Lua is loaded, and only if a listed mod is active.
+-- init runs once per Lua state, after every mod's Lua is loaded, and only if a listed mod is active
+-- (or detect found it).
 -- An error in one integration is logged and does not affect the others. See docs/COMPAT.md.
 
 require "Hivelight/Core"
@@ -25,15 +28,23 @@ function Compat.isModActive(id)
     return mods:contains(id) or mods:contains("\\" .. id)
 end
 
-local function run(def)
+local function found(def)
     for _, modId in ipairs(def.mods or {}) do
-        if Compat.isModActive(modId) then
-            if H.try("compat " .. def.id, def.init, H.API) then
-                Compat.active[def.id] = true
-                H.info("compat", "enabled: " .. def.id)
-            end
-            return
-        end
+        if Compat.isModActive(modId) then return "mod " .. modId end
+    end
+    if def.detect then
+        local ok, yes = pcall(def.detect)
+        if ok and yes then return "detected" end
+    end
+    return nil
+end
+
+local function run(def)
+    local why = found(def)
+    if not why then return end
+    if H.try("compat " .. def.id, def.init, H.API) then
+        Compat.active[def.id] = true
+        H.info("compat", "enabled: " .. def.id .. " (" .. why .. ")")
     end
 end
 

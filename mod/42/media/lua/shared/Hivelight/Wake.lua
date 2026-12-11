@@ -82,7 +82,7 @@ end
 
 local function wakeOne(zombie, trigger, detail)
     Brain.count("woken: " .. trigger)
-    H.debug("wake", H.zid(zombie) .. " WOKE (" .. trigger .. ": " .. detail .. ") | " .. H.describe(zombie))
+    if H.Log.verbose() then H.debug("wake", H.zid(zombie) .. " WOKE (" .. trigger .. ": " .. detail .. ") | " .. H.describe(zombie)) end
     Zombies.wake(zombie, trigger .. " (" .. detail .. ")", trigger)
 end
 

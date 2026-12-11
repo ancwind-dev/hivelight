@@ -80,9 +80,20 @@ local Brain = {
 }
 H.Brain = Brain
 
+-- A body a player drags (B42 grapple) is a zombie "reanimated for grapple only" while it is dragged: a
+-- corpse, never put to sleep, moved into a nest or woken (it would vanish from the player's hands).
+local grappleFlag = nil     -- nil: not checked yet; false: this game version has no such method
+local function draggedBody(zombie)
+    if grappleFlag == nil then
+        grappleFlag = pcall(function() return zombie:isReanimatedForGrappleOnly() end)
+    end
+    return grappleFlag and zombie:isReanimatedForGrappleOnly()
+end
+
 function Brain.isManaged(zombie)
     if not zombie or zombie:isDead() then return false end
     if zombie:isReanimatedPlayer() then return false end   -- dead players stay vanilla
+    if draggedBody(zombie) then return false end
     return Bus.allow("ZombieFilter", zombie)
 end
 
@@ -159,6 +170,11 @@ end
 -- floor or on the road at night (test 13: 140 moves of sitting zombies). true = wait (standing up),
 -- false = go on (it stands, or it would not get up: then it is moved as it is).
 local function standUpFirst(zombie, d, now)
+    -- lying (or sitting down to lie, outdoors): moved as it is, it gets up where it is moved to
+    if Zombies.isLying(zombie) or (d.lieSat and not Zombies.isIndoors(zombie)) then
+        d.standUntil, d.lieSat = nil, nil
+        return false
+    end
     if not Zombies.isSitting(zombie) then
         d.standUntil = nil
         return false
@@ -332,6 +348,19 @@ local function toNest(zombie, d, phase, now)
         recheck(zombie, d, phase, now)
         return
     end
+    -- Game start (test 50): a zombie the game made awake on the street saw the player in the first half
+    -- second, before Brain's first pass reached it, chased them for 4 minutes and stood under their window.
+    -- The player gave it no reason (the screen is still fading in): in the start grace one that is not close
+    -- (graceOk) forgets them and is put away like the rest. Later a chasing zombie is left alone as before.
+    local sq = zombie:getCurrentSquare()
+    if zombie:getTarget() and not d.woken and sq and inGrace(now) and graceOk(sq) then
+        zombie:setTarget(nil)
+        Zombies.stopMoving(zombie)
+        count("game start: saw a player before Brain reached it, forgets them")
+        if H.Log.verbose() then
+            H.debug("brain", "game start: chasing before Brain reached it, not close: forgets the player | " .. H.describe(zombie))
+        end
+    end
     if d.wokenUntil then
         -- fast-forward: WOKEN_MS is real time, at speed 4 that is an hour of game time on the street (test 18)
         if (now < d.wokenUntil and not H.fastForward()) or zombie:getTarget() then
@@ -425,6 +454,11 @@ end
 
 local function toStreet(zombie, d, phase, now)
     if d.state == "roam" or d.state == "leaving" then return end
+    -- awake and climbing, falling, burning, held by a player: later (a sleeper is never busy)
+    if not zombie:isUseless() and Zombies.isBusy(zombie) then
+        countOnce(d, "busy (" .. tostring(zombie:getCurrentStateName()) .. "), later")
+        return
+    end
     if staysInside(zombie, d) then return end
     if d.state == "sleep" or d.state == "homing" then
         if phase == Phase.DUSK and Phase.progress(Phase.DUSK) < d.jitter then return end
@@ -470,6 +504,31 @@ function Brain.think(zombie, phase)
     seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
 end
 
+-- Sandbox LieOutdoors: a zombie left asleep on the street by day (no room for it yet, or in sight) lies
+-- down: it sits down, and at a later look goes from sitting to lying still (Zombies.lieDown says why never
+-- straight from standing). Seen or not: sitting down and slumping are the game's own animations (test 46:
+-- hundreds stood asleep in view on the road into Louisville, "a huge horde standing on the street").
+local function lieOnStreet(zombie, d, now)
+    if not Config.get("LieOutdoors") or not zombie:isUseless() or zombie:isDead() then return end
+    if d.standUntil or Zombies.homing[zombie] or H.Hibernate.gone[zombie] then return end
+    -- outdoors first: most sleepers are indoors, and isBusy below reads the state name
+    local sq = zombie:getCurrentSquare()
+    if not sq or sq:getBuilding() or sq:HasStairs() then return end
+    if zombie:getTarget() or zombie:isCrawling() or Zombies.isBusy(zombie) then return end
+    local lying = zombie:isFakeDead()
+    if lying and not zombie:isSitAgainstWall() then return end
+    local okLie, res = pcall(Zombies.lieDown, zombie)
+    if not okLie then
+        H.warn("pose", "lying down failed: " .. tostring(res))
+        return
+    end
+    if res == "lying" and not lying then count("asleep on the street: lies down")
+    elseif res == "sitting" and not d.lieSat then
+        d.lieSat = true
+        count("asleep on the street: sits down to lie")
+    end
+end
+
 function Brain.thinkOne(zombie, d, phase, now)
     -- Asleep but we have no record: the flag is saved with the zombie and synced in MP, our data is not
     -- (loaded save, chunk reload, MP owner change), and the game reuses zombie objects without clearing
@@ -483,7 +542,9 @@ function Brain.thinkOne(zombie, d, phase, now)
         else
             count("adopted asleep outdoors")
         end
-        H.trace("brain", "adopting a zombie loaded asleep " .. (indoors(zombie) and "indoors" or "outdoors") .. " | " .. H.describe(zombie))
+        if H.Log.verbose() then
+            H.trace("brain", "adopting a zombie loaded asleep " .. (indoors(zombie) and "indoors" or "outdoors") .. " | " .. H.describe(zombie))
+        end
     end
     -- Our sleeper, but the flag is off and we did not do it (standUpFirst clears it on purpose): another
     -- mod cleared it (Project A-Life: a zombie that notices an NPC is woken to attack it). Without this it
@@ -534,6 +595,7 @@ function Brain.thinkOne(zombie, d, phase, now)
     end
     if phase == Phase.DAY or phase == Phase.DAWN then
         toNest(zombie, d, phase, now)
+        lieOnStreet(zombie, d, now)
     else
         toStreet(zombie, d, phase, now)
     end
@@ -610,7 +672,10 @@ local freshQueue, freshAt, freshN, freshScanAt = nil, 1, 0, 0
 local born = {}
 local function onZombieCreate(zombie)
     if not zombie then return end
-    H.Hibernate.gone[zombie] = nil      -- a reused object
+    -- a reused object: the game clears its modData (our record), not what we keep by the object
+    H.Hibernate.gone[zombie] = nil
+    Zombies.forget(zombie)
+    seenX[zombie], seenY[zombie] = nil, nil
     born[#born + 1] = zombie
 end
 
@@ -689,11 +754,27 @@ local function nearFirst(list, phase, start)
     if #born > 0 and (phase == Phase.DAY or phase == Phase.DAWN) then
         local queue, n = born, #born
         born = {}
+        -- many at once: nearest to a player first (test 46: 1534 in 10 s on the road into Louisville, in
+        -- the order the game made them; those in view of the car waited behind those far away)
+        if n >= Brain.BURST_MIN then
+            local dist = {}
+            for i = 1, n do
+                local z = queue[i]
+                dist[z] = H.nearestPlayerDist(z:getX(), z:getY())
+            end
+            table.sort(queue, function(a, b) return dist[a] < dist[b] end)
+        end
         Brain.freshNow = true
         local at = runQueue(queue, 1, n, Brain.placesMax - 1, phase, start, "handled when created")
         Brain.freshNow = false
-        -- not reached this tick: first in line next tick
-        for i = n, at, -1 do table.insert(born, 1, queue[i]) end
+        -- not reached this tick: first in line next tick (one new list: inserting each at the front was
+        -- quadratic, with 1500 waiting)
+        if at <= n then
+            local rest = {}
+            for i = at, n do rest[#rest + 1] = queue[i] end
+            for i = 1, #born do rest[#rest + 1] = born[i] end
+            born = rest
+        end
         if getTimestampMs() - start >= Brain.budgetMs then return end
     elseif #born > 0 then
         born = {}       -- at night the regular slices are enough
@@ -750,8 +831,8 @@ local function onTick()
     Brain.placesThisTick = 0
     Brain.tickStart = start
     -- a crowd just created bursts at once, without waiting for the next scan
-    local ph = State.get()
-    local burst = Brain.burst or (#born >= Brain.BURST_MIN and (ph == Phase.DAY or ph == Phase.DAWN))
+    local phase = State.get()
+    local burst = Brain.burst or (#born >= Brain.BURST_MIN and (phase == Phase.DAY or phase == Phase.DAWN))
     local backlog = math.max(Brain.burstBacklog, #born)
     Brain.budgetMs = burst and math.min(Brain.BURST_MAX_MS,
         math.max(Brain.BURST_BUDGET_MS, 4 + backlog / Brain.BURST_MS_PER)) or Brain.BUDGET_MS
@@ -760,7 +841,6 @@ local function onTick()
     Brain.phaseTicks = (Brain.phaseTicks or 0) + 1
     if n == 0 then return end
 
-    local phase = State.get()
     nearFirst(list, phase, start)
     local slice = math.min(n, math.max(Brain.SLICE_MIN, math.ceil(n / Brain.SLICE_ROUND_TICKS)))
     for i = 1, slice do

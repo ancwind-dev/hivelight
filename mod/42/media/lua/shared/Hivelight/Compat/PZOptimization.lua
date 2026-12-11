@@ -1,0 +1,61 @@
+-- Compatibility: PZ_Optimization (xD3I, Workshop 3805285544, github.com/xD3I/PZ_Optimization; source read
+-- 2026-12-09 at master of 2026-12-06, made for game 42.22.2).
+-- Java class overrides of the game: copied into the game folder (or loaded by a Java agent since 42.22.1).
+-- Its mod is enabled once to show the install command, then disabled again, so its mod id says nothing:
+-- it is found by the method it adds to the performance settings (getPerformance():getPzoptOption).
+-- What it changes that Hivelight relies on, from its source:
+--   * OnWorldSound, OnZombieCreate, OnHitZombie, OnZombieDead fire as in the game (WorldSoundManager,
+--     VirtualZombieManager, IsoZombie); worldSoundFast and hearingHoist do the same work cheaper.
+--   * setUseless, setFakeDead, sitting and teleports (setX / setY) are not touched.
+--   * OnZombieUpdate (luaZombieLod, on by default): another mod's handler runs every update only within
+--     12 tiles of a local player, 10 times a second on screen, 4 off screen, slower under its 2 ms budget
+--     (at most 1 s apart). Hivelight listens to it only in Compat/Bandits, for the fallback that puts the
+--     sleep flag back; the Bandits wrap (IsRagdoll) does not use it, and Bandits' own handler that clears
+--     the flag is slowed the same way. Brain catches what slips through.
+--   * OnTick (luaTickHz=60, on by default; missed in the first reading, seen in test 49's console.txt): another
+--     mod's OnTick handler that costs more than luaTickCheapUs (20 us) runs at most 60 times a second, every
+--     n-th frame at fps above 60, spread over frames, never more than 4 frames / 250 ms late. Hivelight times
+--     everything by the real clock (getTimestampMs) and caps work per call, so it only acts a little less
+--     often at high fps; [perf] ticks/s counts our cheap core handler. A player can keep a mod at every
+--     frame on the PZ OPTIMIZATION screen (luaTickModsEveryFrame); not needed.
+--   * entityUpdateParallel (on): calm zombies update on worker threads; the Lua events they fire are
+--     caught and replayed on the game thread after the join (entityUpdateLuaReplay, on), before OnTick.
+--     Lua, ours included, still runs on the game thread only.
+--   * Experiments that change zombie updates (zombieSimLodTiles, zombieLadder, luaZombieDirtySkip,
+--     zombieLateApply, entityUpdateAlerted, zombieCheckSpread) are off by default.
+-- So nothing to change: this module writes its settings to the log, so a test log can be read right, and
+-- warns about the two that would hurt us.
+
+require "Hivelight/Compat"
+local H = Hivelight
+
+local function option(key)
+    local ok, v = pcall(function() return getPerformance():getPzoptOption(key) end)
+    if ok and v ~= nil then return tostring(v) end
+    return nil
+end
+
+local KEYS = { "luaZombieLod", "luaZombieHz", "luaZombieLodNear", "luaZombieBudgetUs", "luaZombieWriters",
+    "luaZombieExempt", "luaZombieDirtySkip", "entityUpdateParallel", "entityUpdateLuaReplay", "zombieSimLodTiles",
+    "zombieLadder", "zombieLateApply", "entityUpdateAlerted", "zombieCheckSpread", "luaTickHz", "luaTickAdaptive",
+    "luaTickCheapUs", "luaTickMaxStaleFrames", "luaTickModsEveryFrame", "luaTickModsCapped" }
+
+H.Compat.define({
+    id = "PZOptimization",
+    mods = {},
+    detect = function() return option("luaZombieLod") ~= nil end,
+    init = function()
+        local parts = {}
+        for _, k in ipairs(KEYS) do
+            local v = option(k)
+            parts[#parts + 1] = k .. "=" .. ((v == nil or v == "") and "?" or v)
+        end
+        H.info("compat", "PZ_Optimization settings: " .. table.concat(parts, " "))
+        if option("luaZombieDirtySkip") == "true" then
+            H.warn("compat", "PZ_Optimization luaZombieDirtySkip is on (its own 'risky' switch): other mods' zombie handlers may skip zombies whose state looks unchanged")
+        end
+        if option("entityUpdateLuaReplay") == "false" then
+            H.warn("compat", "PZ_Optimization entityUpdateLuaReplay is off: zombies updated on worker threads fire no OnZombieUpdate, the Bandits fallback misses them")
+        end
+    end,
+})

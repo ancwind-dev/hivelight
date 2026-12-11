@@ -106,7 +106,10 @@ local function census()
                     -- test 37: hundreds were "not ours yet", in fact waiting for a room (d.waitAsleep)
                     -- beyond STREET_RADIUS (35, H.SIGHT.FAR) a square always counts as hidden; asking only
                     -- nearer ones keeps the census cheap (test 38: up to 41 ms with 2000 zombies loaded)
-                    local seen = (b == 1 and pidx and (sq:isSeen(pidx) or sq:isCouldSee(pidx))) and " (in sight)" or ""
+                    local seen = ((b == 1 and pidx and (sq:isSeen(pidx) or sq:isCouldSee(pidx))) or (H.onScreen and H.onScreen(player, sq)))
+                        and " (in sight)" or ""
+                    local lying = z:isFakeDead() and ", lying" or ""
+                    seen = lying .. seen
                     if not d or not d.state then kind = "asleep, not ours yet"
                     elseif d.state == "sleep" then kind = "asleep standing" .. seen
                     elseif d.waitAsleep then kind = "asleep, waiting for a room" .. seen

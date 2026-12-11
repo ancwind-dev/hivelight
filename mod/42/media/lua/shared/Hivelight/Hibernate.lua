@@ -145,8 +145,8 @@ function Hibernate.tick(now)
     if isClient() or isServer() then return end
     local phase = State.get()
     if phase ~= Phase.DUSK and phase ~= Phase.NIGHT then return end
-    if not ModData.exists("Hivelight_Hibernate") then return end
     if now - lastScan < Hibernate.WAKE_SCAN_MS then return end
+    if not ModData.exists("Hivelight_Hibernate") then return end
     wakeSlice(now)
 end
 

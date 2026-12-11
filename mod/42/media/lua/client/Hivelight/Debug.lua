@@ -243,14 +243,31 @@ Events.OnFillWorldObjectContextMenu.Add(onFillMenu)
 
 -- Probes (verbose log only) ---------------------------------------------------------------------------
 
-local lastSound = { key = nil, t = 0 }
+-- One line per source and radius a second: test 47 logged 92 875 car sounds (~490 a second, 90% of the
+-- log), the engine and its idle sound alternate, so "same as the last one" never matched.
+local lastSound, lastBySource, soundKeys = {}, setmetatable({}, { __mode = "k" }), 0
 Events.OnWorldSound.Add(function(x, y, z, radius, volume, source)
     if not H.Log.verbose() then return end
     if source and instanceof(source, "IsoWaveSignal") then return end   -- TVs and radios: constant, never wake anyone
-    local key = tostring(x) .. "," .. tostring(y) .. "," .. tostring(radius)
+    -- zombies' own sounds never wake anyone either (Wake ignores them): a woken crowd made ~100 lines a second
+    if source and instanceof(source, "IsoZombie") then return end
     local now = getTimestampMs()
-    if key == lastSound.key and now - lastSound.t < 1000 then return end
-    lastSound.key, lastSound.t = key, now
+    if source and not instanceof(source, "IsoPlayer") then
+        local bySource = lastBySource[source]
+        if not bySource then
+            bySource = {}
+            lastBySource[source] = bySource
+        end
+        local r = radius or 0
+        if bySource[r] and now - bySource[r] < 1000 then return end
+        bySource[r] = now
+    else
+        local key = tostring(x) .. "," .. tostring(y) .. "," .. tostring(radius)
+        if lastSound[key] and now - lastSound[key] < 1000 then return end
+        soundKeys = soundKeys + 1
+        if soundKeys > 500 then lastSound, soundKeys = {}, 0 end
+        lastSound[key] = now
+    end
     local who = instanceof(source, "IsoPlayer") and ("player " .. tostring(source:getUsername())) or tostring(source)
     H.debug("sound", "at " .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. " radius " .. tostring(radius)
         .. " volume " .. tostring(volume) .. " source " .. who)
@@ -303,7 +320,9 @@ local function label(z, now)
     local d = z:getModData().Hivelight
     if not H.Brain.isManaged(z) then return "not ours", "other" end
     if z:getTarget() then return "CHASE", "chasing" end
-    if z:isUseless() then return Zombies.isSitting(z) and "zzz (sits)" or "zzz", "asleep" end
+    if z:isUseless() then
+        return Zombies.isLying(z) and "zzz (lies)" or Zombies.isSitting(z) and "zzz (sits)" or "zzz", "asleep"
+    end
     local h = Zombies.homing[z]
     if h then
         local leg = h.plan and h.plan.legs and h.plan.legs[h.leg]

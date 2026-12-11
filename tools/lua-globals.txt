@@ -18,7 +18,7 @@ isAdmin isClient isServer isGamePaused
 sendClientCommand sendServerCommand
 ZombieIdleState
 IsoDirections
-isoToScreenX isoToScreenY getTextManager UIFont
+isoToScreenX isoToScreenY getTextManager UIFont getPerformance
 ModData addZombiesInOutfit
 
 # other mods: their global tables, read only by Compat modules (nil when the mod is not active)

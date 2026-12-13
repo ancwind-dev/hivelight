@@ -64,6 +64,7 @@ local Brain = {
     HIBERNATE_AFTER_UNLOADED = 2, -- no room (Hibernate on): out of the world at once, but rooms only not loaded
     HIBERNATE_WAIT_TILES = 50,  -- yet and farther than this from players: this many retries first
     HIBERNATE_GRACE_TRIES = 3,  -- in the start grace: hibernate after this many tries with rooms not loaded
+    HIBERNATE_DRIVER_TILES = 150, -- a player in a vehicle this close: no waiting for rooms to load, hibernate
     DRIVE_PAST_TILES = 20,      -- asleep outdoors in sight of a player driving past: moved if this far ...
     DRIVE_SPEED_KMH = 25,       -- ... and the car this fast
     STAND_DRIVER_TILES = 120,   -- a player driving this close: a sitting zombie is moved sitting, not stood up first
@@ -154,10 +155,27 @@ end
 -- game has only just made was never seen before: moved at once (into a room, or out of the world until dusk
 -- if there is none), it simply never appears. Not right by a player (FRESH_DRIVE_TILES), nor one chasing.
 Brain.JUST_LOADED_MS = 2000
+-- With a player in a vehicle near, longer (test 56, the Louisville checkpoint): Brain was behind (1600
+-- loaded in 10 s, 870 ticks over the budget), the car slowed under DRIVE_SPEED_KMH at the gate, and 87
+-- zombies it reached a few seconds after they loaded were already in sight: they stood asleep on the
+-- road until the player left, some were woken by the car.
+Brain.JUST_LOADED_DRIVER_MS = 6000
 local bornAt = setmetatable({}, { __mode = "k" })
+-- A player in a vehicle (any speed) within this many tiles.
+local function inVehicleNear(zombie, tiles)
+    for _, p in ipairs(H.players()) do
+        if p:getVehicle() and math.abs(p:getX() - zombie:getX()) < tiles and math.abs(p:getY() - zombie:getY()) < tiles then
+            return true
+        end
+    end
+    return false
+end
+
 local function justLoaded(zombie, now)
     local t = bornAt[zombie]
-    if not t or now - t > Brain.JUST_LOADED_MS or zombie:getTarget() then return false end
+    if not t or zombie:getTarget() then return false end
+    if now - t > Brain.JUST_LOADED_MS and (now - t > Brain.JUST_LOADED_DRIVER_MS
+        or not inVehicleNear(zombie, Brain.HIBERNATE_DRIVER_TILES)) then return false end
     return H.nearestPlayerDist(zombie:getX(), zombie:getY()) >= Brain.FRESH_DRIVE_TILES
 end
 
@@ -198,6 +216,12 @@ local function standUpFirst(zombie, d, now)
     end
     if not d.standUntil and driverNear(zombie) then
         count("sitting: moved sitting, a player drives close (no time to stand up)")
+        return false
+    end
+    -- outdoors with a player in a vehicle near, at any speed (test 56: at the Louisville gate the car
+    -- crawled at 5-20 km/h, sitters stood up awake for seconds, some came into sight first)
+    if not d.standUntil and not Zombies.isIndoors(zombie) and inVehicleNear(zombie, Brain.HIBERNATE_DRIVER_TILES) then
+        count("sitting: moved sitting, a player in a vehicle near")
         return false
     end
     if not d.standUntil then
@@ -246,8 +270,12 @@ local function placeOrWait(zombie, d, now, why)
     -- still loading) and never in sight unless a player drives past (as for a move)
     -- A zombie far from every player whose rooms are only not loaded yet waits a little first: they may
     -- load before the player comes close (most "placed after waiting for a room" in towns).
+    -- Not while a player drives near (test 55, the Louisville checkpoint at 5-30 km/h): Brain was behind
+    -- (3000 zombies loaded), the retries came seconds late, the car was close by then, hundreds waited
+    -- asleep on the road in sight and the car woke them at 3-4 tiles: up to 230 chased it.
     local waitFirst = H.Nests.lastUnloadedOnly and (d.unloadedTries or 0) < Brain.HIBERNATE_AFTER_UNLOADED
         and H.nearestPlayerDist(zombie:getX(), zombie:getY()) > Brain.HIBERNATE_WAIT_TILES
+        and not inVehicleNear(zombie, Brain.HIBERNATE_DRIVER_TILES)
     -- In the start grace the world is still loading: rooms near the start came in only 15-20 s later
     -- (test 43: 64 zombies waited on the street, 10 of them were still in sight when the grace ended and
     -- stood there until the player walked away). A few tries, then hibernate, while the screen fades in.
@@ -535,27 +563,6 @@ function Brain.think(zombie, phase)
     seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
 end
 
--- Sandbox SitOutdoors: a zombie left asleep on the street by day (in sight, or no room for it yet) sits
--- down where it is, instead of standing (test 46: hundreds stood asleep in view on the road into
--- Louisville, "a huge horde standing on the street"). Once nobody sees it, it goes into a room or into
--- the reserve (Hibernate.lua). Sitting down is the game's own animation, fine in sight.
--- It never lies down any more (2026-12-13, the tester: no lying zombies on the streets): the lying crowds
--- at the Louisville checkpoint (test 52) looked like a field of corpses, the car woke them, and a lying
--- sleeper that vanished from the road was noticed (test 51). Sleepers that lie in older saves get up when
--- moved or woken (Zombies.getUp).
-local function sitOnStreet(zombie, d, now)
-    if not Config.get("SitOutdoors") or not zombie:isUseless() or zombie:isDead() then return end
-    if d.standUntil or Zombies.homing[zombie] or H.Hibernate.gone[zombie] then return end
-    -- outdoors first: most sleepers are indoors, and isBusy below reads the state name
-    local sq = zombie:getCurrentSquare()
-    if not sq or sq:getBuilding() or sq:HasStairs() then return end
-    if d.lieSat or zombie:isSitAgainstWall() or zombie:isFakeDead() then return end
-    if zombie:getTarget() or zombie:isCrawling() or Zombies.isBusy(zombie) then return end
-    zombie:setSitAgainstWall(true)
-    d.lieSat = true
-    count("asleep on the street: sits down")
-end
-
 function Brain.thinkOne(zombie, d, phase, now)
     -- Asleep but we have no record: the flag is saved with the zombie and synced in MP, our data is not
     -- (loaded save, chunk reload, MP owner change), and the game reuses zombie objects without clearing
@@ -622,7 +629,6 @@ function Brain.thinkOne(zombie, d, phase, now)
     end
     if phase == Phase.DAY or phase == Phase.DAWN then
         toNest(zombie, d, phase, now)
-        sitOnStreet(zombie, d, now)
     else
         toStreet(zombie, d, phase, now)
     end

@@ -23,7 +23,6 @@ Config.DEFAULTS = {
     WakeOnPlayerNear = true,-- stage 2: a player right next to a sleeper may wake it
     SleepDepth = 2,         -- 1 light, 2 normal, 3 deep
     SitToSleep = 40,        -- % of zombies asleep indoors that sit down against a wall
-    SitOutdoors = true,     -- by day, zombies asleep on the street sit down (Brain sitOnStreet)
     StayInsideAtNight = 20, -- % of sleepers indoors that sleep through the night instead of going out
     Hibernate = true,       -- by day, zombies with no loaded room near leave the world, back at dusk (Hibernate.lua)
     DebugLog = false,

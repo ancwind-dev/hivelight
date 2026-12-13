@@ -84,19 +84,17 @@ local function colour(c)
     return string.format("%02x%02x%02x", c:getRedInt(), c:getGreenInt(), c:getBlueInt())
 end
 
--- Never a whole number: ImmutableColor has (int, int, int, int) and (float, float, float, float)
--- constructors, a Lua 1 or 0 could pick the int one (1/255).
+-- The middle of the 8-bit step: never a whole number (ImmutableColor has (int, int, int) and (float,
+-- float, float) constructors, a Lua 1 or 0 could pick the int one, 1/255), and the game's getRedInt()
+-- (float * 255, cut down) gives the same 8 bits back (test 55: 0.9995 came back as fe, not ff).
 local function channel(hex)
-    local v = (tonumber(hex, 16) or 0) / 255
-    if v < 0.0005 then return 0.0005 end
-    if v > 0.9995 then return 0.9995 end
-    return v
+    return ((tonumber(hex, 16) or 0) + 0.5) / 255
 end
 
 local function makeColour(text)
     if not text or #text ~= 6 then return nil end
     return ImmutableColor.new(channel(string.sub(text, 1, 2)), channel(string.sub(text, 3, 4)),
-        channel(string.sub(text, 5, 6)), 0.9995)
+        channel(string.sub(text, 5, 6)))
 end
 
 local function finite(v) return v and v == v and v < 1e30 and v > -1e30 end

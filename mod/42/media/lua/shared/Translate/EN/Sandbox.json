@@ -34,8 +34,6 @@
     "Sandbox_Hivelight_SleepDepth_option2": "Normal",
     "Sandbox_Hivelight_SleepDepth_option3": "Deep",
     "Sandbox_Hivelight_SitToSleep": "Sleepers sitting against walls, percent",
-    "Sandbox_Hivelight_SitOutdoors": "Sleepers on the street sit",
-    "Sandbox_Hivelight_SitOutdoors_tooltip": "By day, a zombie asleep on the street (it is in sight, or no room near is free yet) sits down where it is instead of standing. Once nobody sees it, it is moved into a room or into the reserve. Off: such zombies sleep standing.",
     "Sandbox_Hivelight_StayInsideAtNight": "Sleepers staying in at night, percent",
     "Sandbox_Hivelight_StayInsideAtNight_tooltip": "Share of zombies asleep indoors that sleep through the night instead of going out. Chosen anew each night. They wake up as by day: noise, a hit, a player next to them, a flashlight. 0: everyone goes out.",
     "Sandbox_Hivelight_SitToSleep_tooltip": "Share of zombies asleep indoors that sit down against a wall instead of standing. 0: all stand.",

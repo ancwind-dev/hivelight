@@ -75,8 +75,9 @@ function Zombies.isSitting(zombie)
     return st ~= nil and string.find(tostring(st), "Sitting") ~= nil
 end
 
--- Lying (sandbox LieOutdoors up to 0.7.0, now SitOutdoors: sleepers on the street only sit; this stays for
--- sleepers that lie in older saves): by day a zombie asleep on the street lay on the ground like the dead
+-- Lying (sandbox LieOutdoors up to 0.7.0; removed 2026-12-13, sleepers on the street stand, and the ones
+-- with no room go into the reserve; this stays for sleepers that lie in older saves): by day a zombie
+-- asleep on the street lay on the ground like the dead
 -- around it, instead of standing (test 45, the road into Louisville: every room near full, hundreds stood
 -- asleep on the road in sight of the car, "a huge number of zombies on the streets").
 -- The game's own "fake dead" (FakeDeadZombieState, animation "fakedead": the floor pose at speed 0, still

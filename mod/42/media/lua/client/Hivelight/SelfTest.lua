@@ -9,6 +9,9 @@
 --   api    the public API v2 on the nearest zombie: sleepZombie / wakeZombie / getZombieState and the
 --          reason given to onZombieWake, a nest filter refusing every building, a nest provider, a place
 --          filter refusing every square (temporary handlers, removed at the end)
+--   reserve the nearest zombie gets a knife in the back, a test key it drops at death and blood on the
+--          head, leaves the world through a reserve record and comes back at once on its spot (as at
+--          dusk); 2 s later the zombie that came back must be the same (Snapshot.diff, every field)
 --   phases the automation itself (Brain): force DAWN, within 150 s each zombie must be asleep (in a
 --          building, at a wall, or sitting where it sat; asleep in the open after giving up = FAIL); then force DUSK, within 135 s each must be awake and released to
 --          roam (outdoors); then the phase follows the clock again
@@ -363,6 +366,55 @@ steps.api = function(zs, done)
     end)
 end
 
+steps.reserve = function(zs, done)
+    local z = zs[1]
+    if not alive(z) then done() return end
+    local Snapshot, Hibernate = H.Snapshot, H.Hibernate
+    -- things a zombie may carry from birth, so that each kind is checked
+    local knife = instanceItem("Base.KitchenKnife")
+    if knife then z:setAttachedItem("Knife in Back", knife) end
+    local key = instanceItem("Base.CarKey")
+    if key then
+        key:setKeyId(4242)
+        key:setName("Hivelight test key")
+        z:addItemToSpawnAtDeath(key)
+    end
+    z:getHumanVisual():setBlood(BloodBodyPartType.Head, 0.6)
+    z:getHumanVisual():setHole(BloodBodyPartType.Torso_Upper)
+    z:resetModelNextFrame()
+    local x, y = z:getX(), z:getY()
+    local rec = Hibernate.record(z)
+    H.info("test", "reserve: taken out | " .. Snapshot.text(rec.s) .. " | " .. H.describe(z))
+    z:removeFromWorld()
+    z:removeFromSquare()
+    local back, err = Hibernate.spawn(rec)
+    if not back then
+        record("reserve", false)
+        H.info("test", "FAIL  reserve: could not bring it back: " .. tostring(err))
+        done()
+        return
+    end
+    Watch.add(back, "test")
+    after(2000, function()
+        if not alive(back) then
+            H.info("test", "SKIP  reserve " .. H.zid(back) .. ": dead or unloaded")
+            done()
+            return
+        end
+        local now = Snapshot.take(back, true)
+        Snapshot.giveDeathItems(back, now.drop)     -- the check took them out: back for its death
+        local diffs = Snapshot.diff(rec.s, now)
+        local moved = dist(x, y, back:getX(), back:getY())
+        local ok = #diffs == 0 and moved < 1.5
+        record("reserve", ok)
+        H.info("test", (ok and "PASS" or "FAIL") .. string.format("  reserve: %d differences, %.1f tiles from its spot | ",
+            #diffs, moved) .. Snapshot.text(now) .. " | " .. H.describe(back))
+        for i = 1, math.min(#diffs, 30) do H.info("test", "  difference " .. diffs[i]) end
+        H.info("test", "reserve: " .. Snapshot.statsText())
+        done()
+    end)
+end
+
 steps.clock = function(zs, done)
     forcePhase("clock")
     done()
@@ -375,7 +427,7 @@ end
 
 local function finish()
     local parts = {}
-    for _, step in ipairs({ "sleep", "wake", "nest", "dawn", "dusk", "api" }) do
+    for _, step in ipairs({ "sleep", "wake", "nest", "dawn", "dusk", "api", "reserve" }) do
         local r = Test.results[step]
         if r then
             local extra = {}

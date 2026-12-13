@@ -168,6 +168,7 @@ local function onFillMenu(playerNum, context, worldobjects, test)
     menu:addOption("Self-test: nest", "nest", Debug.selfTest)
     menu:addOption("Self-test: phase cycle (dawn -> sleep, dusk -> street)", "phases", Debug.selfTest)
     menu:addOption("Self-test: API v2 (for other mods)", "api", Debug.selfTest)
+    menu:addOption("Self-test: reserve (leaves the world, comes back the same)", "reserve", Debug.selfTest)
 
     local auto = menu:addOption("Automation by phase (zombies follow day / night)", nil, function()
         H.info("menu", "clicked: automation " .. (H.Brain.paused and "on" or "off"))

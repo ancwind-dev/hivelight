@@ -82,5 +82,14 @@ local function checkActiveOnly()
         H.info("boot", "sandbox ZombieLore.ActiveOnly = Night: zombies awake by day (woken ones) are slow too; works with Hivelight")
     end
 end
+-- Other vanilla settings that change what Hivelight does (logged, no message to the player)
+local function checkSandbox()
+    local endless = H.Phase and H.Phase.endless()
+    if endless then
+        H.info("boot", "sandbox DayNightCycle = endless " .. endless .. ": the phase stays " .. endless .. " whatever the clock")
+    end
+end
+Events.OnGameStart.Add(function() H.try("check sandbox", checkSandbox) end)
+Events.OnServerStarted.Add(function() H.try("check sandbox", checkSandbox) end)
 Events.OnGameStart.Add(function() H.try("check ActiveOnly", checkActiveOnly) end)
 Events.OnServerStarted.Add(function() H.try("check ActiveOnly", checkActiveOnly) end)

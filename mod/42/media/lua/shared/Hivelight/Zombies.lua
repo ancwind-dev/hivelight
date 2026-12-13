@@ -75,7 +75,8 @@ function Zombies.isSitting(zombie)
     return st ~= nil and string.find(tostring(st), "Sitting") ~= nil
 end
 
--- Lying (sandbox LieOutdoors): by day a zombie asleep on the street lies on the ground like the dead
+-- Lying (sandbox LieOutdoors up to 0.7.0, now SitOutdoors: sleepers on the street only sit; this stays for
+-- sleepers that lie in older saves): by day a zombie asleep on the street lay on the ground like the dead
 -- around it, instead of standing (test 45, the road into Louisville: every room near full, hundreds stood
 -- asleep on the road in sight of the car, "a huge number of zombies on the streets").
 -- The game's own "fake dead" (FakeDeadZombieState, animation "fakedead": the floor pose at speed 0, still
@@ -227,6 +228,7 @@ end
 
 local function sitDown(zombie, d)
     if Zombies.isSitting(zombie) then return "already sitting" end
+    if zombie:isCrawling() then return nil end      -- a crawler has no sitting pose (sandbox: crawlers)
     local percent = Config.get("SitToSleep") or 0
     if percent <= 0 then return nil end
     if d.sitRoll == nil then d.sitRoll = ZombRand(100) end

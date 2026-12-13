@@ -18,6 +18,7 @@ isAdmin isClient isServer isGamePaused
 sendClientCommand sendServerCommand
 ZombieIdleState
 IsoDirections
+ItemVisual ImmutableColor BloodBodyPartType instanceItem
 isoToScreenX isoToScreenY getTextManager UIFont getPerformance
 ModData addZombiesInOutfit
 

@@ -293,6 +293,7 @@ end
 -- It counts only once it has lasted FAST_HOLD_MS (test 50: the tester taps speed 4 for under a second to
 -- skip a timed action; on such a tap a woken zombie standing 10 tiles away in plain sight was moved into a
 -- basement at once, the tester heard it and then it was gone). The start is noted every tick (OnTick below).
+
 H.FAST_SPEED = 2
 H.FAST_HOLD_MS = 2000
 local allAsleep = IsoPlayer and IsoPlayer.allPlayersAsleep

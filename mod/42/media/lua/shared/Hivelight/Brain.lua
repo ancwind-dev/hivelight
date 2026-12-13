@@ -94,6 +94,10 @@ function Brain.isManaged(zombie)
     if not zombie or zombie:isDead() then return false end
     if zombie:isReanimatedPlayer() then return false end   -- dead players stay vanilla
     if draggedBody(zombie) then return false end
+    -- the game's own fake dead (a "corpse" that rises when a player comes close, sandbox DisableFakeDead):
+    -- left as the game made it; once it rises it is an awake zombie like any other. Ours lie fake dead
+    -- too, but asleep (Zombies.isLying).
+    if zombie:isFakeDead() and not Zombies.isLying(zombie) then return false end
     return Bus.allow("ZombieFilter", zombie)
 end
 
@@ -144,6 +148,19 @@ local function inGrace(now)
     return not isClient() and Brain.startedAt ~= nil and now - Brain.startedAt < Brain.PLACE_GRACE_MS
 end
 
+-- Just loaded (test 52, Louisville checkpoint): the game loaded zombies in plain sight of the car, by the
+-- hundred (760 "appeared awake in sight" in one drive). Kept where they popped in, they lay on the road by
+-- hundreds (the rooms near were full), the car's noise got them up and over 100 chased it. A zombie the
+-- game has only just made was never seen before: moved at once (into a room, or out of the world until dusk
+-- if there is none), it simply never appears. Not right by a player (FRESH_DRIVE_TILES), nor one chasing.
+Brain.JUST_LOADED_MS = 2000
+local bornAt = setmetatable({}, { __mode = "k" })
+local function justLoaded(zombie, now)
+    local t = bornAt[zombie]
+    if not t or now - t > Brain.JUST_LOADED_MS or zombie:getTarget() then return false end
+    return H.nearestPlayerDist(zombie:getX(), zombie:getY()) >= Brain.FRESH_DRIVE_TILES
+end
+
 -- May this zombie be moved instantly now?
 local function instantAllowed(d, now)
     if Config.get("InstantWhenUnseen") then return true end
@@ -170,7 +187,7 @@ end
 -- floor or on the road at night (test 13: 140 moves of sitting zombies). true = wait (standing up),
 -- false = go on (it stands, or it would not get up: then it is moved as it is).
 local function standUpFirst(zombie, d, now)
-    -- lying (or sitting down to lie, outdoors): moved as it is, it gets up where it is moved to
+    -- lying (an older save) or sat down on the street: moved as it is, it gets up where it is moved to
     if Zombies.isLying(zombie) or (d.lieSat and not Zombies.isIndoors(zombie)) then
         d.standUntil, d.lieSat = nil, nil
         return false
@@ -283,8 +300,12 @@ end
 -- walks to an open building if one is near.
 -- Every player who can see this zombie drives past in a car, fast, and it is not close: a sleeper standing
 -- on the road vanishing at that distance goes unnoticed, a crowd of them standing there does not (test 31).
+-- Never a sleeper lying on the ground: it looks like a corpse, and a corpse vanishing from the road in
+-- front of the car is noticed (test 51: 101 of 136 moved while driving past were lying, 20-45 tiles off,
+-- the tester saw them "vanish right there").
 local function drivingPast(zombie, minTiles)
     minTiles = minTiles or Brain.DRIVE_PAST_TILES
+    if Zombies.isLying(zombie) then return false end
     local any = false
     for _, p in ipairs(H.players()) do
         local dist = math.sqrt((p:getX() - zombie:getX()) ^ 2 + (p:getY() - zombie:getY()) ^ 2)
@@ -326,6 +347,10 @@ local function recheck(zombie, d, phase, now)
     end
     if instantAllowed(d, now) and zombie:isUseless() and drivingPast(zombie) then
         placeOrWait(zombie, d, now, "asleep outdoors, a player drives past")
+        return
+    end
+    if instantAllowed(d, now) and Brain.freshNow and justLoaded(zombie, now) then
+        placeOrWait(zombie, d, now, "asleep outdoors, just loaded")
         return
     end
     if not d.sleepReason then return end
@@ -398,9 +423,15 @@ local function toNest(zombie, d, phase, now)
     -- a newcomer (Brain has not looked at it before) loaded in sight of a player driving fast: the game
     -- loads zombies as the car comes, at 30 ticks a second some appear right by the road; walking to a
     -- house in sight they saw the car and chased it (test 34: 95 walked off in sight in 10 s, 30 chased)
-    local freshPast = Brain.freshNow and drivingPast(zombie, Brain.FRESH_DRIVE_TILES)
-    if instantAllowed(d, now) and (inGrace(now) or freshPast or H.unwatched(zombie:getCurrentSquare())) then
-        local how = freshPast and "just loaded, a player drives past" or H.unwatchedWhy(zombie:getCurrentSquare())
+    -- unseen first: the in-sight reasons are named only when they were needed (test 53: 806 moves labelled
+    -- "just loaded" were all 60+ tiles away, unseen anyway)
+    sq = zombie:getCurrentSquare()
+    local unseen = H.unwatched(sq)
+    local drivePast = not unseen and Brain.freshNow and drivingPast(zombie, Brain.FRESH_DRIVE_TILES)
+    local freshPast = drivePast or (not unseen and Brain.freshNow and justLoaded(zombie, now))
+    if instantAllowed(d, now) and (inGrace(now) or freshPast or unseen) then
+        local how = unseen and H.unwatchedWhy(sq) or drivePast and "just loaded, a player drives past"
+            or freshPast and "just loaded" or H.unwatchedWhy(sq)
         placeOrWait(zombie, d, now, d.state == "roam" and ("back from the night, " .. how) or how)
         return
     end
@@ -504,29 +535,25 @@ function Brain.think(zombie, phase)
     seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
 end
 
--- Sandbox LieOutdoors: a zombie left asleep on the street by day (no room for it yet, or in sight) lies
--- down: it sits down, and at a later look goes from sitting to lying still (Zombies.lieDown says why never
--- straight from standing). Seen or not: sitting down and slumping are the game's own animations (test 46:
--- hundreds stood asleep in view on the road into Louisville, "a huge horde standing on the street").
-local function lieOnStreet(zombie, d, now)
-    if not Config.get("LieOutdoors") or not zombie:isUseless() or zombie:isDead() then return end
+-- Sandbox SitOutdoors: a zombie left asleep on the street by day (in sight, or no room for it yet) sits
+-- down where it is, instead of standing (test 46: hundreds stood asleep in view on the road into
+-- Louisville, "a huge horde standing on the street"). Once nobody sees it, it goes into a room or into
+-- the reserve (Hibernate.lua). Sitting down is the game's own animation, fine in sight.
+-- It never lies down any more (2026-12-13, the tester: no lying zombies on the streets): the lying crowds
+-- at the Louisville checkpoint (test 52) looked like a field of corpses, the car woke them, and a lying
+-- sleeper that vanished from the road was noticed (test 51). Sleepers that lie in older saves get up when
+-- moved or woken (Zombies.getUp).
+local function sitOnStreet(zombie, d, now)
+    if not Config.get("SitOutdoors") or not zombie:isUseless() or zombie:isDead() then return end
     if d.standUntil or Zombies.homing[zombie] or H.Hibernate.gone[zombie] then return end
     -- outdoors first: most sleepers are indoors, and isBusy below reads the state name
     local sq = zombie:getCurrentSquare()
     if not sq or sq:getBuilding() or sq:HasStairs() then return end
+    if d.lieSat or zombie:isSitAgainstWall() or zombie:isFakeDead() then return end
     if zombie:getTarget() or zombie:isCrawling() or Zombies.isBusy(zombie) then return end
-    local lying = zombie:isFakeDead()
-    if lying and not zombie:isSitAgainstWall() then return end
-    local okLie, res = pcall(Zombies.lieDown, zombie)
-    if not okLie then
-        H.warn("pose", "lying down failed: " .. tostring(res))
-        return
-    end
-    if res == "lying" and not lying then count("asleep on the street: lies down")
-    elseif res == "sitting" and not d.lieSat then
-        d.lieSat = true
-        count("asleep on the street: sits down to lie")
-    end
+    zombie:setSitAgainstWall(true)
+    d.lieSat = true
+    count("asleep on the street: sits down")
 end
 
 function Brain.thinkOne(zombie, d, phase, now)
@@ -595,7 +622,7 @@ function Brain.thinkOne(zombie, d, phase, now)
     end
     if phase == Phase.DAY or phase == Phase.DAWN then
         toNest(zombie, d, phase, now)
-        lieOnStreet(zombie, d, now)
+        sitOnStreet(zombie, d, now)
     else
         toStreet(zombie, d, phase, now)
     end
@@ -669,13 +696,69 @@ local freshQueue, freshAt, freshN, freshScanAt = nil, 1, 0, 0
 -- player, a reused object included). The game sets the position after the event, so they are handled
 -- from the next tick on, before anything else. Test 41: at 99 km/h zombies loaded 10 tiles from the car
 -- and waited up to FRESH_SCAN_MS for the scan, then for their turn in a batch of hundreds.
+-- Waiting newcomers are kept in buckets by distance to the nearest player (BORN_BUCKET_TILES wide), each
+-- read from its head: nearest first with no sorting. Test 51 (Louisville checkpoint, 2700 zombies loaded):
+-- the whole queue was sorted again every tick, the sort took the tick's budget, one zombie a tick was
+-- handled, the queue grew and the sort took longer: up to 3.7 s a tick, 2-10 frames a second.
+-- Distances are taken once, when a newcomer joins (at most BORN_INTAKE a tick).
 local born = {}
+Brain.BORN_BUCKET_TILES = 2
+Brain.BORN_BUCKETS = 50         -- the last one takes everything farther (100 tiles and more)
+Brain.BORN_INTAKE = 300
+local bornQ, bornHead = {}, {}
+local bornPending, bornMin = 0, 1
+for b = 1, Brain.BORN_BUCKETS do bornQ[b], bornHead[b] = {}, 1 end
+local function bornClear()
+    for b = 1, Brain.BORN_BUCKETS do bornQ[b], bornHead[b] = {}, 1 end
+    bornPending, bornMin = 0, 1
+end
+local function bornIntake()
+    local n = #born
+    if n == 0 then return end
+    local take = math.min(n, Brain.BORN_INTAKE)
+    local w, nb = Brain.BORN_BUCKET_TILES, Brain.BORN_BUCKETS
+    for i = 1, take do
+        local z = born[i]
+        local b = math.min(nb, math.floor(H.nearestPlayerDist(z:getX(), z:getY()) / w) + 1)
+        local q = bornQ[b]
+        q[#q + 1] = z
+        if b < bornMin then bornMin = b end
+    end
+    bornPending = bornPending + take
+    if take == n then
+        born = {}
+    else
+        local rest = {}
+        for i = take + 1, n do rest[#rest + 1] = born[i] end
+        born = rest
+    end
+end
+-- the nearest waiting newcomer, or nil
+local function bornNext()
+    while bornMin <= Brain.BORN_BUCKETS do
+        local q, h = bornQ[bornMin], bornHead[bornMin]
+        local z = q[h]
+        if z then
+            q[h] = nil
+            bornHead[bornMin] = h + 1
+            bornPending = bornPending - 1
+            return z
+        end
+        bornQ[bornMin], bornHead[bornMin] = {}, 1
+        bornMin = bornMin + 1
+    end
+    bornPending = 0
+    return nil
+end
+function Brain.newcomersWaiting() return bornPending + #born end
+
 local function onZombieCreate(zombie)
     if not zombie then return end
     -- a reused object: the game clears its modData (our record), not what we keep by the object
     H.Hibernate.gone[zombie] = nil
     Zombies.forget(zombie)
     seenX[zombie], seenY[zombie] = nil, nil
+    bornAt[zombie] = getTimestampMs()
     born[#born + 1] = zombie
 end
 
@@ -713,7 +796,7 @@ local function scanFresh(list, now, phase)
             end
         end
     end
-    Brain.burstBacklog = (items and #items or 0) + #born
+    Brain.burstBacklog = (items and #items or 0) + Brain.newcomersWaiting()
     local burst = Brain.burstBacklog >= Brain.BURST_MIN and (phase == Phase.DAY or phase == Phase.DAWN)
     if burst ~= Brain.burst then
         Brain.burst = burst
@@ -721,12 +804,32 @@ local function scanFresh(list, now, phase)
             Brain.burstBacklog, Brain.BURST_BUDGET_MS, Brain.BURST_PLACES) or "burst off")
     end
     if not items then return end
-    table.sort(items, function(a, b) return a.d2 < b.d2 end)
-    freshQueue, freshAt, freshN = {}, 1, math.min(#items, Brain.FRESH_BATCH)
-    for i = 1, freshN do freshQueue[i] = items[i].z end
+    -- the nearest FRESH_BATCH, by 1-tile buckets (a sort of 2000 items with a Lua comparison took tens of ms)
+    local buckets, nearest = {}, math.huge
+    for i = 1, #items do
+        local d = math.sqrt(items[i].d2)
+        if d < nearest then nearest = d end
+        local b = math.floor(d) + 1
+        local q = buckets[b]
+        if not q then q = {} buckets[b] = q end
+        q[#q + 1] = items[i].z
+    end
+    freshQueue, freshAt, freshN = {}, 1, 0
+    local limit = math.min(#items, Brain.FRESH_BATCH)
+    for b = 1, Brain.FRESH_TILES + 1 do
+        local q = buckets[b]
+        if q then
+            for i = 1, #q do
+                if freshN >= limit then break end
+                freshN = freshN + 1
+                freshQueue[freshN] = q[i]
+            end
+            if freshN >= limit then break end
+        end
+    end
     if #items >= 50 then
         H.debug("brain", string.format("newcomers first: %d zombies Brain has not seen yet within %d tiles of players, nearest %.0f tiles, the nearest %d now",
-            #items, Brain.FRESH_TILES, math.sqrt(items[1].d2), freshN))
+            #items, Brain.FRESH_TILES, nearest, freshN))
     end
 end
 
@@ -751,33 +854,31 @@ local function runQueue(queue, at, n, max, phase, start, counter)
 end
 
 local function nearFirst(list, phase, start)
-    if #born > 0 and (phase == Phase.DAY or phase == Phase.DAWN) then
-        local queue, n = born, #born
-        born = {}
-        -- many at once: nearest to a player first (test 46: 1534 in 10 s on the road into Louisville, in
-        -- the order the game made them; those in view of the car waited behind those far away)
-        if n >= Brain.BURST_MIN then
-            local dist = {}
-            for i = 1, n do
-                local z = queue[i]
-                dist[z] = H.nearestPlayerDist(z:getX(), z:getY())
-            end
-            table.sort(queue, function(a, b) return dist[a] < dist[b] end)
-        end
+    -- many at once: nearest to a player first (test 46: 1534 in 10 s on the road into Louisville, in the
+    -- order the game made them; those in view of the car waited behind those far away)
+    if Brain.newcomersWaiting() > 0 and (phase == Phase.DAY or phase == Phase.DAWN) then
+        bornIntake()
         Brain.freshNow = true
-        local at = runQueue(queue, 1, n, Brain.placesMax - 1, phase, start, "handled when created")
-        Brain.freshNow = false
-        -- not reached this tick: first in line next tick (one new list: inserting each at the front was
-        -- quadratic, with 1500 waiting)
-        if at <= n then
-            local rest = {}
-            for i = at, n do rest[#rest + 1] = queue[i] end
-            for i = 1, #born do rest[#rest + 1] = born[i] end
-            born = rest
+        local k, max = 0, Brain.placesMax - 1
+        while k < max do
+            local zombie = bornNext()
+            if not zombie then break end
+            k = k + 1
+            -- one unloaded meanwhile (no square) is left to the regular slice when it comes back
+            if not zombie:isDead() and zombie:getCurrentSquare() and Zombies.isOwnedHere(zombie)
+                and Brain.isManaged(zombie) then
+                count("handled when created")
+                H.try("Brain.think", Brain.think, zombie, phase)
+            else
+                seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
+            end
+            if getTimestampMs() - start >= Brain.budgetMs then break end
         end
+        Brain.freshNow = false
         if getTimestampMs() - start >= Brain.budgetMs then return end
-    elseif #born > 0 then
+    elseif Brain.newcomersWaiting() > 0 then
         born = {}       -- at night the regular slices are enough
+        bornClear()
     end
     scanFresh(list, start, phase)
     -- fewer than PLACES_PER_TICK: each of these may take a move, the regular slice keeps one
@@ -813,6 +914,7 @@ local function onTick()
         local cell = getCell()
         local list = cell and cell:getZombieList()
         if list and list:size() > 0 then releaseSlice(list, list:size()) end
+        H.Hibernate.tick(start, "Hivelight turned off in sandbox options")
         return
     end
     if not Brain.startedAt and not isGamePaused() then Brain.startedAt = start end
@@ -832,8 +934,10 @@ local function onTick()
     Brain.tickStart = start
     -- a crowd just created bursts at once, without waiting for the next scan
     local phase = State.get()
-    local burst = Brain.burst or (#born >= Brain.BURST_MIN and (phase == Phase.DAY or phase == Phase.DAWN))
-    local backlog = math.max(Brain.burstBacklog, #born)
+    local waiting = Brain.newcomersWaiting()
+    if waiting > (Brain.waitingPeak or 0) then Brain.waitingPeak = waiting end
+    local burst = Brain.burst or (waiting >= Brain.BURST_MIN and (phase == Phase.DAY or phase == Phase.DAWN))
+    local backlog = math.max(Brain.burstBacklog, waiting)
     Brain.budgetMs = burst and math.min(Brain.BURST_MAX_MS,
         math.max(Brain.BURST_BUDGET_MS, 4 + backlog / Brain.BURST_MS_PER)) or Brain.BUDGET_MS
     Brain.placesMax = burst and Brain.BURST_PLACES or Brain.PLACES_PER_TICK
@@ -899,6 +1003,9 @@ end
 
 -- Called by the Watch summary: decisions since the last call, then reset.
 function Brain.takeStats()
+    local peak = Brain.waitingPeak or 0
+    Brain.waitingPeak = 0
+    if peak > 0 then Brain.stats["newcomers waiting (most at once)"] = peak end
     local text = statsText(Brain.stats)
     Brain.stats = {}
     return text

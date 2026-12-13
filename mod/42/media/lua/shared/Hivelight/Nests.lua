@@ -594,7 +594,10 @@ function Nests.roomSpot(x, y, ok, z, mayPack)
     -- went through every ring first, 5-10 ms each, while hundreds of newcomers waited for their turn)
     local akey = math.floor(x / Nests.AREA) .. ":" .. math.floor(y / Nests.AREA)
     local tx, ty, tz, def, name, sq
-    if (packedAreas[akey] or 0) > getTimestampMs() then
+    -- With the reserve on (Hibernate) nothing is packed: rooms take their capacity times OVERFILL, the
+    -- rest leave the world until dusk (the tester, 2026-12-13: "normal plus overfill x3, no packing").
+    local reserve = H.Hibernate ~= nil and H.Hibernate.enabled()
+    if not reserve and (packedAreas[akey] or 0) > getTimestampMs() then
         tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL, 1, true)
         if tx then
             Nests.stats.packedFast = (Nests.stats.packedFast or 0) + 1
@@ -631,6 +634,9 @@ function Nests.roomSpot(x, y, ok, z, mayPack)
     -- invisible, a crowd in the street is not.
     if Nests.lastUnloadedOnly and not mayPack then
         return nil, text .. "; not packing yet: some rooms near are not loaded"
+    end
+    if reserve then
+        return nil, text .. "; no packing (the reserve takes the rest)"
     end
     tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL, 1, true)
     if tx then

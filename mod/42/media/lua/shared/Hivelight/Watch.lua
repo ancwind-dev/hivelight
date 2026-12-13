@@ -286,6 +286,7 @@ Events.OnTick.Add(function()
         if H.Nests then H.debug("perf", H.Nests.cacheText()) end
         if H.Hibernate and (H.Hibernate.stats.put > 0 or H.Hibernate.count() > 0) then
             H.debug("hibernate", H.Hibernate.text())
+            if H.Snapshot then H.debug("hibernate", H.Snapshot.statsText()) end
         end
     end
 end)

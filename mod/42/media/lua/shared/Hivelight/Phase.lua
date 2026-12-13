@@ -63,7 +63,23 @@ function Phase.hours()
     return Config.get("DuskHour"), Config.get("DawnHour")
 end
 
+-- Sandbox DayNightCycle (1 Normal, 2 Endless Day, 3 Endless Night): the light never changes, the clock
+-- goes on. The season then reports dawn = dusk = 0 (42.22, ErosionSeason.setDaylightData), which read as
+-- day for ever. Hivelight follows the light: endless night = night, endless day = day, whatever the hours.
+function Phase.endless()
+    local ok, day, night = pcall(function()
+        local gt = getGameTime()
+        return gt:isEndlessDay(), gt:isEndlessNight()
+    end)
+    if not ok then return nil end
+    if night then return Phase.NIGHT end
+    if day then return Phase.DAY end
+    return nil
+end
+
 function Phase.now()
+    local endless = Phase.endless()
+    if endless then return endless end
     local dusk, dawn = Phase.hours()
     return Phase.compute(getGameTime():getTimeOfDay(), dusk, dawn, Config.get("TransitionMinutes") / 60)
 end

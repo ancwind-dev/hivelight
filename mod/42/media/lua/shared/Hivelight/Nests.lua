@@ -110,8 +110,8 @@ function Nests.cacheText()
     local st = Nests.stats
     local bad, now = 0, getTimestampMs()
     for _, b in pairs(badRooms) do if b.untilMs > now and b.why == "blocked" then bad = bad + 1 end end
-    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d), packed at once in a full area %d, rooms with no way in %d",
-        areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad, st.packedFast or 0, st.sealed or 0)
+    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d), packed at once in a full area %d, to the reserve at once from a full area %d, rooms with no way in %d",
+        areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad, st.packedFast or 0, st.fullFast or 0, st.sealed or 0)
 end
 
 local function clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
@@ -423,6 +423,14 @@ end
 Nests.STACK_MAX = 4
 Nests.PACKED_AREA_MS = 3000     -- after a search ended packing, its AREA block packs at once this long
 local packedAreas = {}          -- "bx:by" -> until (ms)
+-- With the reserve on: an AREA block where a search found every room near full (not "not loaded yet")
+-- sends the next zombies from it straight to the reserve for this long, without searching again. Test 57,
+-- the Louisville gate: every room within 120 tiles full, each newcomer searched all rings first (~2-3 ms),
+-- Brain ran out of its budget, hundreds waited their turn and came into sight of the car before it.
+-- Rooms not loaded yet among them: the same answer (Nests.lastUnloadedOnly, Brain may wait), for less time.
+Nests.FULL_AREA_MS = 5000
+Nests.FULL_AREA_UNLOADED_MS = 2000
+local fullAreas = {}            -- "bx:by" -> { untilMs, unloaded }
 local function stackable(sq)
     if not sq:isFree(false) then return false end
     local list = sq:getMovingObjects()
@@ -597,6 +605,13 @@ function Nests.roomSpot(x, y, ok, z, mayPack)
     -- With the reserve on (Hibernate) nothing is packed: rooms take their capacity times OVERFILL, the
     -- rest leave the world until dusk (the tester, 2026-12-13: "normal plus overfill x3, no packing").
     local reserve = H.Hibernate ~= nil and H.Hibernate.enabled()
+    local full = reserve and fullAreas[akey]
+    if full and full.untilMs > getTimestampMs() then
+        Nests.stats.fullFast = (Nests.stats.fullFast or 0) + 1
+        Nests.lastUnloadedOnly = full.unloaded
+        return nil, "every room near was full at the last search from this area (a moment ago"
+            .. (full.unloaded and ", some not loaded yet)" or ")")
+    end
     if not reserve and (packedAreas[akey] or 0) > getTimestampMs() then
         tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL, 1, true)
         if tx then
@@ -636,6 +651,9 @@ function Nests.roomSpot(x, y, ok, z, mayPack)
         return nil, text .. "; not packing yet: some rooms near are not loaded"
     end
     if reserve then
+        local unloaded = Nests.lastUnloadedOnly == true
+        fullAreas[akey] = { unloaded = unloaded,
+            untilMs = getTimestampMs() + (unloaded and Nests.FULL_AREA_UNLOADED_MS or Nests.FULL_AREA_MS) }
         return nil, text .. "; no packing (the reserve takes the rest)"
     end
     tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS_RURAL, 1, true)

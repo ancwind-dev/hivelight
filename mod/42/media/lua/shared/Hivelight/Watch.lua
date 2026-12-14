@@ -287,6 +287,7 @@ Events.OnTick.Add(function()
         if H.Hibernate and (H.Hibernate.stats.put > 0 or H.Hibernate.count() > 0) then
             H.debug("hibernate", H.Hibernate.text())
             if H.Snapshot then H.debug("hibernate", H.Snapshot.statsText()) end
+            if H.Refill then H.debug("refill", H.Refill.text()) end
         end
     end
 end)

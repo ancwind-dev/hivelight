@@ -521,6 +521,137 @@ function Nests.roomCapacity(room)
     return cap
 end
 
+-- Refill of cleared buildings (Refill.lua) -----------------------------------------------------------
+
+-- A building's key that stays the same across saves and game restarts (BuildingDef ids are made at
+-- load): the corner of its first room's first rectangle, which is inside the building.
+local buildingKeys = setmetatable({}, { __mode = "k" })
+function Nests.buildingKey(def)
+    local k = buildingKeys[def]
+    if k then return k end
+    local rooms = def:getRooms()
+    local room = rooms and rooms:size() > 0 and rooms:get(0) or nil
+    local rects = room and room:getRects()
+    if not rects or rects:size() == 0 then return nil end
+    local r = rects:get(0)
+    k = r:getX() .. "," .. r:getY() .. "," .. room:getZ()
+    buildingKeys[def] = k
+    return k
+end
+
+-- Zombies in a building now and its norm (room capacities without overfill; rooms with no way in left
+-- out). nil when a room of it is not loaded (the count would be short).
+function Nests.buildingCount(def)
+    local counts = roomCounts()
+    local cell = getCell()
+    local rooms = def:getRooms()
+    local now, norm = 0, 0
+    for i = 0, rooms:size() - 1 do
+        local room = rooms:get(i)
+        local rects = room:getRects()
+        if not rects or rects:size() == 0 then return nil end
+        local r = rects:get(0)
+        if not cell:getGridSquare(r:getX(), r:getY(), room:getZ()) then return nil end
+        now = now + (counts[room:getIDString()] or 0)
+        if not Nests.roomSealed(room) then norm = norm + Nests.roomCapacity(room) end
+    end
+    return now, norm
+end
+
+-- Nobody sees this square inside a building now (refill). Not H.hidden: that one counts everything on a
+-- player's screen and every square a player has ever seen (isSeen is the game's map memory, drawn dimmed),
+-- so a house cleared by the player never counted as unseen. Test 62: two of three cleared houses 33 tiles
+-- from the player, inside closed walls, got "no free square nobody sees". Here: no player within NEAR or
+-- inside this building, no local player has a line of sight to it now (isCanSee / isCouldSee), no remote
+-- player (MP) within FAR.
+local function refillUnseen(sq, def)
+    local x, y = sq:getX() + 0.5, sq:getY() + 0.5
+    local near2, far2 = H.SIGHT.NEAR * H.SIGHT.NEAR, H.SIGHT.FAR * H.SIGHT.FAR
+    for _, p in ipairs(H.players()) do
+        local dx, dy = p:getX() - x, p:getY() - y
+        local d2 = dx * dx + dy * dy
+        if d2 < near2 then return false end
+        local psq = p:getCurrentSquare()
+        local pb = psq and psq:getBuilding()
+        if pb and pb:getDef() == def then return false end
+        if p:isLocalPlayer() then
+            local i = p:getPlayerNum()
+            if sq:isCanSee(i) or sq:isCouldSee(i) then return false end
+        elseif d2 < far2 then
+            return false
+        end
+    end
+    return true
+end
+
+-- A square in this building for a zombie from the reserve: a room under its norm (added: zombies put in
+-- by this refill, not counted yet), an empty floor square nobody sees, no player near, not refused.
+-- Returns the square and the room's key, or nil.
+-- Every floor square of the room is looked at (from a random one on), not 16 random picks as for a nest:
+-- refill is rare, and test 63 left a 3-zombie house with 1 when the picks in its hall all hit furniture.
+-- Returns the square, or nil and why ("full", "no empty square", "in sight", "refused", "not loaded").
+Nests.REFILL_SQUARES_MAX = 400
+local function refillSquareIn(room, def)
+    local rects = room:getRects()
+    local n = rects and rects:size() or 0
+    if n == 0 then return nil, "not loaded" end
+    local cell, z = getCell(), room:getZ()
+    local why, looked = "not loaded", 0
+    local r0 = ZombRand(n)
+    for ri = 0, n - 1 do
+        local r = rects:get((r0 + ri) % n)
+        local w, h = math.max(1, r:getW()), math.max(1, r:getH())
+        local total = w * h
+        local s0 = ZombRand(total)
+        for si = 0, total - 1 do
+            local s = (s0 + si) % total
+            local sq = cell:getGridSquare(r:getX() + s % w, r:getY() + math.floor(s / w), z)
+            if sq and sq:getRoom() then
+                if why == "not loaded" then why = "no empty square" end
+                if H.emptySquare(sq) then
+                    if not refillUnseen(sq, def) then
+                        why = "in sight"
+                    elseif not placeAllowed(sq) then
+                        why = "refused by another mod"
+                    else
+                        return sq
+                    end
+                end
+            end
+            looked = looked + 1
+            if looked >= Nests.REFILL_SQUARES_MAX then return nil, why end
+        end
+    end
+    return nil, why
+end
+
+-- Returns the square and the room's key, or nil and what each room said (for the log).
+function Nests.refillSpot(def, added)
+    local counts = roomCounts()
+    local rooms = def:getRooms()
+    local n = rooms:size()
+    if n == 0 then return nil, "no rooms" end
+    local start = ZombRand(n)
+    local said = {}
+    for k = 0, n - 1 do
+        local room = rooms:get((start + k) % n)
+        local key = room:getIDString()
+        local have, cap = (counts[key] or 0) + (added[key] or 0), Nests.roomCapacity(room)
+        local why
+        if Nests.roomSealed(room) then
+            why = "no way in"
+        elseif have >= cap then
+            why = string.format("full %d/%d", have, cap)
+        else
+            local sq
+            sq, why = refillSquareIn(room, def)
+            if sq then return sq, key end
+        end
+        said[#said + 1] = tostring(room:getName()) .. ": " .. tostring(why)
+    end
+    return nil, table.concat(said, ", ")
+end
+
 -- Nest providers (API.registerNestProvider): other mods' own sleeping places, asked before the
 -- buildings. fn(x, y, z) returns a square (or nil); it must be empty, out of sight (ok) and not refused.
 Nests.providers = {}

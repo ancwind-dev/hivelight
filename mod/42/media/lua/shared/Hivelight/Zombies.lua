@@ -315,6 +315,11 @@ function Zombies.sleep(zombie, why)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason, d.sleptAt = "sleep", tostring(why), getTimestampMs()
     d.waitAsleep = nil
+    -- the building it sleeps in (Refill: lured out by day and killed, it is that building's loss)
+    local sq = zombie:getCurrentSquare()
+    local b = sq and sq:getBuilding()
+    local def = b and b:getDef()
+    d.nest = def and H.Nests.buildingKey(def) or nil
     local spread = Zombies.spreadOut(zombie)
     if spread and H.Brain then H.Brain.count("asleep: stepped off a shared tile") end
     local ok, pose = pcall(sitDown, zombie, d)
@@ -341,6 +346,11 @@ function Zombies.wake(zombie, reason, trigger)
     d.placeTries, d.placeRetryAt, d.providedNest, d.waitAsleep = nil, nil, nil, nil
     if trigger then
         d.woken, d.wokenUntil = trigger, getTimestampMs() + Zombies.WOKEN_MS
+        -- it was asleep: once it calms down in sight of a player it walks back to a nest (Brain), not
+        -- "appeared awake in sight: asleep where it stands". Test 60: sleepers loaded with the chunk have no
+        -- placeDone (our data does not survive an unload), woken by noise next to an invisible player they
+        -- stood on the street for minutes, put to sleep standing, never unseen.
+        d.placeDone = true
         -- a sitting zombie ignores paths: make it stand up (Wake then sends it to look at the noise)
         if Zombies.isSitting(zombie) then
             zombie:setTurnAlertedValues(math.floor(zombie:getX()) + 1, math.floor(zombie:getY()))

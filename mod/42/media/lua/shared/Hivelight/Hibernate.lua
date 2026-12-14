@@ -130,9 +130,26 @@ end
 
 function Hibernate.queued() return #queue end
 
--- Makes the zombie of a record real again on its spot. Returns the zombie, or nil and the reason.
-function Hibernate.spawn(r)
-    local okSpawn, made = pcall(addZombiesInOutfit, r.x, r.y, r.z, 1, r.o, r.f and 100 or 0)
+-- The records, for Refill (read only; take one out with takeRecord).
+function Hibernate.records() return store() end
+
+-- Takes a record out of the reserve. hint: its index when it was found (records before it may have gone
+-- since, so it is looked for from there down).
+function Hibernate.takeRecord(r, hint)
+    local list = store()
+    for i = math.min(hint or #list, #list), 1, -1 do
+        if list[i] == r then
+            table.remove(list, i)
+            return true
+        end
+    end
+    return false
+end
+
+-- Makes the zombie of a record real again, on its spot or at x, y, z (Refill). Returns the zombie, or
+-- nil and the reason.
+function Hibernate.spawn(r, x, y, z)
+    local okSpawn, made = pcall(addZombiesInOutfit, x or r.x, y or r.y, z or r.z, 1, r.o, r.f and 100 or 0)
     local zombie = okSpawn and made and made:size() > 0 and made:get(0) or nil
     if not zombie then return nil, tostring(made) end
     if r.p then pcall(function() zombie:dressInPersistentOutfitID(r.p) end) end

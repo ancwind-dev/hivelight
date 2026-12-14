@@ -32,6 +32,7 @@ require "Hivelight/State"
 require "Hivelight/Zombies"
 require "Hivelight/Nests"
 require "Hivelight/Hibernate"
+require "Hivelight/Refill"
 local H = Hivelight
 local Config, Bus, Phase, State, Zombies = H.Config, H.Bus, H.Phase, H.State, H.Zombies
 
@@ -377,7 +378,7 @@ local function recheck(zombie, d, phase, now)
         placeOrWait(zombie, d, now, "asleep outdoors, a player drives past")
         return
     end
-    if instantAllowed(d, now) and Brain.freshNow and justLoaded(zombie, now) then
+    if instantAllowed(d, now) and justLoaded(zombie, now) then
         placeOrWait(zombie, d, now, "asleep outdoors, just loaded")
         return
     end
@@ -456,7 +457,9 @@ local function toNest(zombie, d, phase, now)
     sq = zombie:getCurrentSquare()
     local unseen = H.unwatched(sq)
     local drivePast = not unseen and Brain.freshNow and drivingPast(zombie, Brain.FRESH_DRIVE_TILES)
-    local freshPast = drivePast or (not unseen and Brain.freshNow and justLoaded(zombie, now))
+    -- justLoaded without Brain.freshNow (test 61): it checks the load time itself, and a newcomer reached
+    -- by the regular slice before the newcomer queue was left asleep in sight ("waits until unseen")
+    local freshPast = drivePast or (not unseen and justLoaded(zombie, now))
     if instantAllowed(d, now) and (inGrace(now) or freshPast or unseen) then
         local how = unseen and H.unwatchedWhy(sq) or drivePast and "just loaded, a player drives past"
             or freshPast and "just loaded" or H.unwatchedWhy(sq)
@@ -559,6 +562,17 @@ function Brain.think(zombie, phase)
     if H.Hibernate.gone[zombie] then return end     -- leaving the world at the end of this tick
     local d = Zombies.data(zombie)
     local now = getTimestampMs()
+    -- loaded just now without OnZombieCreate: the game reuses zombie objects, one that comes back far from
+    -- where Brain last saw it (or one never seen and never created) counts as loaded now. Test 61, the
+    -- Louisville gate: 19 such zombies appeared 10-25 tiles ahead of the stopped car with an old load time,
+    -- were not "just loaded" and stood asleep in sight.
+    local sx = seenX[zombie]
+    if sx then
+        local dx, dy = zombie:getX() - sx, zombie:getY() - seenY[zombie]
+        if dx * dx + dy * dy > Brain.FRESH_MOVED_TILES * Brain.FRESH_MOVED_TILES then bornAt[zombie] = now end
+    elseif not bornAt[zombie] then
+        bornAt[zombie] = now
+    end
     Brain.thinkOne(zombie, d, phase, now)
     seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
 end
@@ -936,6 +950,8 @@ local function onTick()
     end
     -- at night hibernated zombies come back, also where no zombie is loaded yet
     H.Hibernate.tick(start)
+    -- by day cleared buildings get zombies from the reserve back (Refill.lua)
+    H.Refill.tick(start)
     Brain.placesThisTick = 0
     Brain.tickStart = start
     -- a crowd just created bursts at once, without waiting for the next scan

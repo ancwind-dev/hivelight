@@ -156,6 +156,10 @@ local function onFillMenu(playerNum, context, worldobjects, test)
         local hib = menu:addOption((H.Hibernate.enabled() and "" or "(option off) ") .. H.Hibernate.text())
         hib.notAvailable = true
     end
+    if H.Refill then
+        local refill = menu:addOption(H.Refill.text())
+        refill.notAvailable = true
+    end
     local note = H.activeOnlyNote and H.activeOnlyNote()
     if note then
         local warnOpt = menu:addOption("WARNING: " .. note)
@@ -169,6 +173,12 @@ local function onFillMenu(playerNum, context, worldobjects, test)
     menu:addOption("Self-test: phase cycle (dawn -> sleep, dusk -> street)", "phases", Debug.selfTest)
     menu:addOption("Self-test: API v2 (for other mods)", "api", Debug.selfTest)
     menu:addOption("Self-test: reserve (leaves the world, comes back the same)", "reserve", Debug.selfTest)
+    if H.Refill then
+        menu:addOption("Refill: cleared buildings are due now (as if 36 game hours passed)", nil, function()
+            H.info("menu", "clicked: refill due now")
+            say("Hivelight: " .. tostring(H.Refill.debugDueNow()) .. " cleared buildings are due now (by day, unseen)")
+        end)
+    end
 
     local auto = menu:addOption("Automation by phase (zombies follow day / night)", nil, function()
         H.info("menu", "clicked: automation " .. (H.Brain.paused and "on" or "off"))

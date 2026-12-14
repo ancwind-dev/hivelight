@@ -22,6 +22,8 @@
 require "Hivelight/Compat"
 local H = Hivelight
 
+-- Since 42.23 Lua reads files only from the mod's own folder (Zomboid/mod_storage/hivelight/; getFileReader
+-- goes there too), so this file may no longer be found: then the log says so and nothing else changes.
 -- switches in Zomboid/Lua/chad-optimizer-active.ini (written by ChadBoot at every start) that change
 -- how zombies update, hear, see or how Lua events run
 local GROUPS = {
@@ -50,7 +52,9 @@ local function readActive()
 end
 
 local function switchesText(active)
-    if not active then return "chad-optimizer-active.ini not found (Java part not started yet?)" end
+    if not active then
+        return "chad-optimizer-active.ini not found (Java part not started yet, or Build 42.23+: Lua reads only Hivelight's own folder)"
+    end
     local parts = {}
     for _, g in ipairs(GROUPS) do
         local on, off = {}, {}

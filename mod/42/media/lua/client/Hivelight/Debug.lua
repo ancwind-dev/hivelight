@@ -150,7 +150,7 @@ local function onFillMenu(playerNum, context, worldobjects, test)
 
     local info = menu:addOption(Debug.phaseText())
     info.notAvailable = true
-    local logInfo = menu:addOption("Log: Zomboid/Lua/" .. tostring(H.Log.name or "(opens when the game starts)"))
+    local logInfo = menu:addOption("Log: " .. tostring(H.Log.dir or "") .. tostring(H.Log.name or "(opens when the game starts)"))
     logInfo.notAvailable = true
     if H.Hibernate then
         local hib = menu:addOption((H.Hibernate.enabled() and "" or "(option off) ") .. H.Hibernate.text())

@@ -30,7 +30,7 @@ deploy.ps1                check Lua, copy to Zomboid\mods (or -Workshop to stage
 .\deploy.ps1
 ```
 
-Then enable Hivelight in the game's mod list. The log is `Zomboid/Lua/Hivelight_sp.log`; with the sandbox option **Debug log** (or `-debug`) it is detailed and a new `Hivelight_sp_<time>.log` is written every session.
+Then enable Hivelight in the game's mod list. The log is `Zomboid/mod_storage/hivelight/Hivelight_sp.log`; with the sandbox option **Debug log** (or `-debug`) it is detailed and a new `Hivelight_sp_<time>.log` is written every session.
 
 ## For other mod authors
 

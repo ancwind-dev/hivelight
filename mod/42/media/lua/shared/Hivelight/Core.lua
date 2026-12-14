@@ -9,9 +9,11 @@
 --
 -- The log file is opened when the game starts; earlier lines are kept in memory until then, so the main
 -- menu does not create files. Side is sp, client or server.
---   verbose:  Zomboid/Lua/Hivelight_<side>_<unix time>.log, a new file every game session (for testing)
---   normal:   Zomboid/Lua/Hivelight_<side>.log, rewritten every game session: players do not collect files,
+--   verbose:  Hivelight_<side>_<unix time>.log, a new file every game session (for testing)
+--   normal:   Hivelight_<side>.log, rewritten every game session: players do not collect files,
 --             and a bug report always points at the same file
+-- Where: Build 42.23 gives every mod its own folder, Zomboid/mod_storage/hivelight/ (getModStorage; the
+-- game lowercases the id). Before 42.23 getFileWriter wrote to Zomboid/Lua/ (kept as the fallback).
 
 Hivelight = Hivelight or {}
 local H = Hivelight
@@ -104,6 +106,29 @@ local function writeLine(line)
     end
 end
 
+-- append: add to the file (reopening after a flush) instead of starting it anew
+local function openWriter(append)
+    if type(getModStorage) == "function" then
+        local ok, storage = pcall(getModStorage, "Hivelight")
+        if ok and storage then
+            local okW, w = pcall(function()
+                if append then return storage:appender(Log.name) end
+                return storage:writer(Log.name)
+            end)
+            if okW and w then
+                Log.dir = "Zomboid/mod_storage/hivelight/"
+                return w
+            end
+        end
+    end
+    local ok, w = pcall(getFileWriter, Log.name, true, append)
+    if ok and w then
+        Log.dir = "Zomboid/Lua/"
+        return w
+    end
+    return nil
+end
+
 function Log.open()
     if Log.writer or Log.failed then return end
     if Log.verbose() then
@@ -111,7 +136,7 @@ function Log.open()
     else
         Log.name = "Hivelight_" .. H.side() .. ".log"
     end
-    Log.writer = getFileWriter(Log.name, true, false)
+    Log.writer = openWriter(false)
     if not Log.writer then
         Log.failed = true
         print("[Hivelight] WARN could not open log file " .. Log.name)
@@ -122,7 +147,7 @@ function Log.open()
     for _, line in ipairs(Log.pending) do Log.writer:writeln(line) end
     Log.pending = {}
     Log.dirty = true
-    print("[Hivelight] log file: Zomboid/Lua/" .. Log.name)
+    print("[Hivelight] log file: " .. tostring(Log.dir) .. Log.name)
 end
 
 -- The writer has no flush; closing and reopening in append mode puts the lines on disk,
@@ -130,7 +155,7 @@ end
 function Log.flush()
     if not Log.writer or not Log.dirty then return end
     Log.writer:close()
-    Log.writer = getFileWriter(Log.name, true, true)
+    Log.writer = openWriter(true)
     Log.dirty = false
     if not Log.writer then Log.failed = true end
 end
@@ -208,10 +233,12 @@ end
 -- are known here (SP, or this MP client's split-screen players); idea from the QuietDark mod.
 function H.seenByLocalPlayer(sq)
     if not sq then return false end
-    local list = IsoPlayer.getPlayers()
-    if not list then return false end
-    for i = 0, list:size() - 1 do
-        if list:get(i) and (sq:isSeen(i) or sq:isCouldSee(i)) then return true end
+    -- by player number: since 42.23 getPlayers() is a new list without empty slots, its index is not it
+    for _, p in ipairs(H.players()) do
+        if p:isLocalPlayer() then
+            local i = p:getPlayerNum()
+            if sq:isSeen(i) or sq:isCouldSee(i) then return true end
+        end
     end
     return false
 end

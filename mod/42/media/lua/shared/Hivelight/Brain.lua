@@ -245,10 +245,43 @@ local function graceOk(sq)
     return H.nearestPlayerDist(sq:getX() + 0.5, sq:getY() + 0.5) >= H.SIGHT.NEAR
 end
 
+-- Urgent (test 64, Louisville checkpoint): the game put reused zombie objects on the road 23 tiles ahead
+-- of the car; Brain decided to move them, but that tick had no move left (hundreds placed unseen farther
+-- away). When it came back to them the car was closer than FRESH_DRIVE_TILES and the load time was gone:
+-- they stood asleep in sight, two were woken by the car at 2-3 tiles and chased it. A zombie in sight of a
+-- car that was to be moved and got no move goes first next tick, its load time kept.
+local urgent, urgentSet = {}, setmetatable({}, { __mode = "k" })
+local function urgentPush(zombie)
+    if urgentSet[zombie] then return end
+    urgentSet[zombie] = true
+    urgent[#urgent + 1] = zombie
+end
+-- why the last move attempt did not happen, for the "waits until unseen" line
+local lastTry = setmetatable({}, { __mode = "k" })
+local function tried(zombie, why, now)
+    lastTry[zombie] = { why = why, at = now }
+end
+
 local function placeOrWait(zombie, d, now, why)
-    if d.placeRetryAt and now < d.placeRetryAt then return true end
-    if standUpFirst(zombie, d, now) then return true end
-    if not canPlace() then return true end
+    if d.placeRetryAt and now < d.placeRetryAt then
+        tried(zombie, "no room at the last try, next in " .. (d.placeRetryAt - now) .. " ms", now)
+        return true
+    end
+    if standUpFirst(zombie, d, now) then
+        tried(zombie, "standing up first", now)
+        return true
+    end
+    if not canPlace() then
+        tried(zombie, "no move left this tick (" .. why .. ")", now)
+        if not Zombies.isIndoors(zombie) and inVehicleNear(zombie, Brain.HIBERNATE_DRIVER_TILES)
+            and not H.unwatched(zombie:getCurrentSquare()) then
+            bornAt[zombie] = now        -- not handled yet: still "just loaded" when its turn comes
+            if not urgentSet[zombie] then count("in sight of a car, no move left this tick: first next tick") end
+            urgentPush(zombie)
+        end
+        return true
+    end
+    lastTry[zombie] = nil
     local grace = inGrace(now)
     -- the start grace ignores sight (the screen fades in), but never right by a player (test 40: in the
     -- grace, 17 s into the game, zombies were moved into rooms 2-4 tiles from the player)
@@ -396,6 +429,29 @@ local function recheck(zombie, d, phase, now)
     Zombies.walkPlan(zombie, plan, "phase " .. phase .. ", better nest")
 end
 
+-- What kept an outdoor sleeper in sight where it is (test 64: the line said nothing, the cause was a guess)
+local function waitWhy(zombie, d, now)
+    local parts = {}
+    local t = bornAt[zombie]
+    parts[#parts + 1] = t and ("loaded " .. (now - t) .. " ms ago") or "load time unknown"
+    parts[#parts + 1] = string.format("nearest player %.0f tiles", H.nearestPlayerDist(zombie:getX(), zombie:getY()))
+    local speed = nil
+    for _, p in ipairs(H.players()) do
+        local v = p:getVehicle()
+        if v and math.abs(p:getX() - zombie:getX()) < Brain.HIBERNATE_DRIVER_TILES
+            and math.abs(p:getY() - zombie:getY()) < Brain.HIBERNATE_DRIVER_TILES then
+            local s = math.abs(v:getCurrentSpeedKmHour())
+            if not speed or s > speed then speed = s end
+        end
+    end
+    parts[#parts + 1] = speed and string.format("car near at %.0f km/h", speed) or "no car near"
+    parts[#parts + 1] = "reached by " .. tostring(Brain.via or "?")
+    if not instantAllowed(d, now) then parts[#parts + 1] = "instant moves not allowed" end
+    local lt = lastTry[zombie]
+    if lt then parts[#parts + 1] = "last try " .. (now - lt.at) .. " ms ago: " .. lt.why end
+    return table.concat(parts, ", ")
+end
+
 local function toNest(zombie, d, phase, now)
     if d.state == "homing" then return end
     if d.state == "sleep" then
@@ -472,6 +528,9 @@ local function toNest(zombie, d, phase, now)
     end
     if zombie:isUseless() then
         -- asleep (waiting for a room, or loaded asleep) and in sight: never wake it in front of the player
+        if d.counted ~= "asleep outdoors in sight, waits until unseen" then
+            H.debug("brain", "asleep outdoors in sight, waits until unseen: " .. waitWhy(zombie, d, now) .. " | " .. H.describe(zombie))
+        end
         countOnce(d, "asleep outdoors in sight, waits until unseen")
         return
     end
@@ -863,6 +922,7 @@ local function runQueue(queue, at, n, max, phase, start, counter)
         at, k = at + 1, k + 1
         if not zombie:isDead() and Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
             if counter then count(counter) end
+            Brain.via = counter or "nearest first"
             H.try("Brain.think", Brain.think, zombie, phase)
         else
             -- not ours (a bandit, another owner): seen, or it would be queued again at every scan
@@ -873,7 +933,35 @@ local function runQueue(queue, at, n, max, phase, start, counter)
     return at, k
 end
 
+-- the urgent ones (see urgentPush) before anything else; those the budget leaves wait for the next tick
+local function runUrgent(phase, start)
+    if #urgent == 0 then return end
+    local list = urgent
+    urgent = {}
+    Brain.freshNow = true
+    Brain.via = "urgent: in sight of a car, no move left last tick"
+    for i = 1, #list do
+        local z = list[i]
+        urgentSet[z] = nil
+        if not z:isDead() and z:getCurrentSquare() then
+            if getTimestampMs() - start >= Brain.budgetMs then
+                urgentPush(z)
+            elseif Zombies.isOwnedHere(z) and Brain.isManaged(z) then
+                count("handled first: in sight of a car, no move left last tick")
+                H.try("Brain.think", Brain.think, z, phase)
+            end
+        end
+    end
+    Brain.freshNow = false
+end
+
 local function nearFirst(list, phase, start)
+    if phase == Phase.DAY or phase == Phase.DAWN then
+        runUrgent(phase, start)
+        if getTimestampMs() - start >= Brain.budgetMs then return end
+    elseif #urgent > 0 then
+        urgent, urgentSet = {}, setmetatable({}, { __mode = "k" })
+    end
     -- many at once: nearest to a player first (test 46: 1534 in 10 s on the road into Louisville, in the
     -- order the game made them; those in view of the car waited behind those far away)
     if Brain.newcomersWaiting() > 0 and (phase == Phase.DAY or phase == Phase.DAWN) then
@@ -888,6 +976,7 @@ local function nearFirst(list, phase, start)
             if not zombie:isDead() and zombie:getCurrentSquare() and Zombies.isOwnedHere(zombie)
                 and Brain.isManaged(zombie) then
                 count("handled when created")
+                Brain.via = "created"
                 H.try("Brain.think", Brain.think, zombie, phase)
             else
                 seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
@@ -974,6 +1063,7 @@ local function onTick()
         local zombie = list:get(Brain.cursor)
         Brain.cursor = Brain.cursor + 1
         if Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
+            Brain.via = "regular slice"
             H.try("Brain.think", Brain.think, zombie, phase)
         end
         -- the regular slice keeps the normal budget: a burst is for newcomers only

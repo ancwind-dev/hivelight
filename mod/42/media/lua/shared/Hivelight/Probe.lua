@@ -83,7 +83,22 @@ local function checkActiveOnly()
     end
 end
 -- Other vanilla settings that change what Hivelight does (logged, no message to the player)
+local function sandboxGroup(name)
+    local t = SandboxVars and SandboxVars[name]
+    if type(t) ~= "table" then return name .. ": none" end
+    local keys = {}
+    for k, v in pairs(t) do
+        if type(v) ~= "table" and type(v) ~= "function" then keys[#keys + 1] = tostring(k) end
+    end
+    table.sort(keys)
+    local parts = {}
+    for _, k in ipairs(keys) do parts[#parts + 1] = k .. "=" .. tostring(t[k]) end
+    return name .. ": " .. table.concat(parts, ", ")
+end
 local function checkSandbox()
+    -- the player's zombie settings (Sandbox -> Zombies), to read a test with them from the log
+    H.info("boot", "sandbox " .. sandboxGroup("ZombieLore"))
+    H.info("boot", "sandbox " .. sandboxGroup("ZombieConfig"))
     local endless = H.Phase and H.Phase.endless()
     if endless then
         H.info("boot", "sandbox DayNightCycle = endless " .. endless .. ": the phase stays " .. endless .. " whatever the clock")

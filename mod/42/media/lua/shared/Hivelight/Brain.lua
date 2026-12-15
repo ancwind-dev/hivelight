@@ -174,6 +174,8 @@ local bornAt = setmetatable({}, { __mode = "k" })
 -- the frame is drawn) until its first think: then one that stays fades in as usual, one that goes is never
 -- drawn. HIDE_MAX_MS at most, in case nothing reaches it.
 local hiddenAt = setmetatable({}, { __mode = "k" })
+local unstackAt = setmetatable({}, { __mode = "k" })     -- next shared-tile check of a sleeper (Zombies.unstack)
+Brain.UNSTACK_RETRY_MS = 30000
 Brain.HIDE_MAX_MS = 1000
 Brain.hiddenNow = 0
 local function keepHidden(now)
@@ -708,6 +710,15 @@ function Brain.thinkOne(zombie, d, phase, now)
         end
         if H.Log.verbose() then
             H.trace("brain", "adopting a zombie loaded asleep " .. (indoors(zombie) and "indoors" or "outdoors") .. " | " .. H.describe(zombie))
+        end
+    end
+    -- Asleep indoors on a tile another zombie holds: one steps off, unseen (Zombies.unstack, test 71)
+    if d.state == "sleep" and zombie:isUseless() and now >= (unstackAt[zombie] or 0) then
+        local sq = zombie:getCurrentSquare()
+        local list = sq and sq:getBuilding() and sq:getMovingObjects()
+        if list and list:size() > 1 then
+            unstackAt[zombie] = now + Brain.UNSTACK_RETRY_MS
+            if Zombies.unstack(zombie) then count("asleep: stepped off a shared tile (found on one)") end
         end
     end
     -- Our sleeper, but the flag is off and we did not do it (standUpFirst clears it on purpose): another

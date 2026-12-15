@@ -227,47 +227,99 @@ local function facingFor(sq)
     return nil
 end
 
-local function sitDown(zombie, d)
-    if Zombies.isSitting(zombie) then return "already sitting" end
-    if zombie:isCrawling() then return nil end      -- a crawler has no sitting pose (sandbox: crawlers)
-    local percent = Config.get("SitToSleep") or 0
-    if percent <= 0 then return nil end
-    if d.sitRoll == nil then d.sitRoll = ZombRand(100) end
-    if d.sitRoll >= percent then return nil end
-    local sq = zombie:getCurrentSquare()
-    if not sq or not sq:getBuilding() then return nil end
-    local face = facingFor(sq)
-    -- another zombie on this tile (test 15: two zombies sitting on one tile)
-    local crowded = not H.emptySquare(sq, zombie)
-    if (not face or crowded) and H.unwatched(sq) then
-        -- one step to an empty wall square of the same room, if nobody sees it
-        local room = sq:getRoom()
-        local cell = getCell()
-        for dx = -1, 1 do
-            for dy = -1, 1 do
-                local n = (dx ~= 0 or dy ~= 0) and cell:getGridSquare(sq:getX() + dx, sq:getY() + dy, sq:getZ())
-                if n and (not face or crowded) and n:getRoom() == room and H.emptySquare(n) and facingFor(n)
-                    and not sq:isBlockedTo(n) then
-                    zombie:setX(n:getX() + 0.5)
-                    zombie:setY(n:getY() + 0.5)
-                    zombie:setLastX(n:getX() + 0.5)
-                    zombie:setLastY(n:getY() + 0.5)
-                    zombie:setCurrent(n)
-                    zombie:setMovingSquareNow()
-                    sq, face, crowded = n, facingFor(n), false
+-- Puts the zombie in the middle of square n (as the game seats them: ZombiePopulationManager.sitAgainstWall).
+local function putOn(zombie, n)
+    zombie:setX(n:getX() + 0.5)
+    zombie:setY(n:getY() + 0.5)
+    zombie:setLastX(n:getX() + 0.5)
+    zombie:setLastY(n:getY() + 0.5)
+    zombie:setCurrent(n)
+    zombie:setMovingSquareNow()
+end
+
+-- Faces away from the wall. The game also turns the model at once (AnimationPlayer, not exposed to Lua;
+-- IsoGameCharacter.setTargetAndCurrentDirection does the same): without
+-- it the model turned while sitting down and could slide off the wall (test 71: 23 of 715 sitters moved
+-- 0.3-1.3 tiles, one onto a neighbour's tile).
+local snapWarned = false
+local function seat(zombie, face)
+    local dir = IsoDirections[face]
+    zombie:setDir(dir)
+    zombie:setForwardDirection(dir:ToVector())
+    local ok, err = pcall(function()
+        zombie:setTargetAndCurrentDirection(zombie:getForwardDirectionX(), zombie:getForwardDirectionY())
+    end)
+    if not ok and not snapWarned then
+        snapWarned = true
+        H.warn("pose", "turning the model at once failed (sitters may turn while sitting down): " .. tostring(err))
+    end
+end
+
+-- An empty square with a wall in the same room within r steps (r = 1: not across a wall or a door).
+local function wallSquareNear(sq, r)
+    local room = sq:getRoom()
+    local cell = getCell()
+    for k = 1, r do
+        for dx = -k, k do
+            for dy = -k, k do
+                if math.abs(dx) == k or math.abs(dy) == k then
+                    local n = cell:getGridSquare(sq:getX() + dx, sq:getY() + dy, sq:getZ())
+                    if n and n:getRoom() == room and H.emptySquare(n) and facingFor(n)
+                        and (k > 1 or not sq:isBlockedTo(n)) then
+                        return n
+                    end
                 end
             end
         end
     end
+    return nil
+end
+
+local function sitDown(zombie, d)
+    -- Already sitting: standUpFirst moves some sitters as they are (just loaded, a car near), and they
+    -- landed on any free square of the room (test 71: 210 "already sitting", the player saw sitters in the
+    -- middle of rooms). Unseen, such a one goes to a wall square near (up to 4 steps) and faces away from it.
+    local already = Zombies.isSitting(zombie)
+    if not already then
+        if zombie:isCrawling() then return nil end      -- a crawler has no sitting pose (sandbox: crawlers)
+        local percent = Config.get("SitToSleep") or 0
+        if percent <= 0 then return nil end
+        if d.sitRoll == nil then d.sitRoll = ZombRand(100) end
+        if d.sitRoll >= percent then return nil end
+    end
+    local sq = zombie:getCurrentSquare()
+    if not sq or not sq:getBuilding() then return already and "already sitting" or nil end
+    local face = facingFor(sq)
+    -- another zombie on this tile (test 15: two zombies sitting on one tile)
+    local crowded = not H.emptySquare(sq, zombie)
+    local unseen = H.unwatched(sq)
+    if (not face or crowded) and unseen then
+        local n = wallSquareNear(sq, already and 4 or 1)
+        if n then
+            putOn(zombie, n)
+            sq, face, crowded = n, facingFor(n), false
+        end
+    end
+    if already then
+        if face and not crowded then
+            if unseen then
+                putOn(zombie, sq)
+                seat(zombie, face)
+            end
+            return "already sitting, at the wall, facing " .. face
+        end
+        return "already sitting, NOT at a wall (" .. (crowded and "shared tile" or "no wall")
+            .. (unseen and ", no free wall square within 4" or ", in sight") .. ")"
+    end
     if crowded then return nil end      -- stands: a sitting pair on one tile looks worse
     if not face then return nil end
-    -- like the game's own seating (ZombiePopulationManager.sitAgainstWall): the flag (it is the animation
-    -- variable "issitting") and the direction only. 0.5.3 also called changeState(ZombieSittingState):
-    -- its enter() sets onFloor, the game then took the zombie for one lying on the floor (test 14: they lay
-    -- instead of sitting, and ZombieOnGroundState cleared the flag).
-    local dir = IsoDirections[face]
-    zombie:setDir(dir)
-    zombie:setForwardDirection(dir:ToVector())
+    -- like the game's own seating (ZombiePopulationManager.sitAgainstWall): the middle of the square (only
+    -- unseen: in sight it would be a jump), the flag (it is the animation variable "issitting") and the
+    -- direction. 0.5.3 also called changeState(ZombieSittingState): its enter() sets onFloor, the game then
+    -- took the zombie for one lying on the floor (test 14: they lay instead of sitting, and
+    -- ZombieOnGroundState cleared the flag).
+    if unseen then putOn(zombie, sq) end
+    seat(zombie, face)
     zombie:setSitAgainstWall(true)
     Zombies.poseChecks[zombie] = getTimestampMs() + 3000
     return "sat down against the wall, facing " .. face
@@ -289,12 +341,7 @@ function Zombies.spreadOut(zombie)
                     local n = cell:getGridSquare(sq:getX() + dx, sq:getY() + dy, sq:getZ())
                     if n and n:getRoom() == room and n:getBuilding() == building and H.emptySquare(n)
                         and (r > 1 or not sq:isBlockedTo(n)) then
-                        zombie:setX(n:getX() + 0.5)
-                        zombie:setY(n:getY() + 0.5)
-                        zombie:setLastX(n:getX() + 0.5)
-                        zombie:setLastY(n:getY() + 0.5)
-                        zombie:setCurrent(n)
-                        zombie:setMovingSquareNow()
+                        putOn(zombie, n)
                         return true
                     end
                 end
@@ -302,6 +349,16 @@ function Zombies.spreadOut(zombie)
         end
     end
     return false
+end
+
+-- A sleeper on a tile another zombie holds (test 71: 20 pairs by morning). Not from our placing: a
+-- zombie saved asleep there comes back with its chunk a few ticks after the chunk loads, and by then
+-- Nests could have put another one on the square that looked empty; some were saved stacked earlier.
+-- Unseen: one step off, a sitter back to a wall. true if moved.
+function Zombies.unstack(zombie)
+    if not Zombies.spreadOut(zombie) then return false end
+    if Zombies.isSitting(zombie) then pcall(sitDown, zombie, Zombies.data(zombie)) end
+    return true
 end
 
 -- why: free text for logs. Stored as data.sleepReason (the self-test reads it).
@@ -324,7 +381,11 @@ function Zombies.sleep(zombie, why)
     if spread and H.Brain then H.Brain.count("asleep: stepped off a shared tile") end
     local ok, pose = pcall(sitDown, zombie, d)
     if not ok then H.warn("pose", "sitting down failed: " .. tostring(pose)) pose = nil end
-    if pose and pose ~= "already sitting" and H.Brain then H.Brain.count("asleep sitting against a wall") end
+    if pose and H.Brain then
+        if not string.find(pose, "^already") then H.Brain.count("asleep sitting against a wall")
+        elseif string.find(pose, "NOT at a wall") then H.Brain.count("asleep sitting, NOT at a wall")
+        elseif string.find(pose, "at the wall") then H.Brain.count("asleep sitting, was sitting: at the wall") end
+    end
     if H.Log.verbose() then
         H.debug("zombie", "sleep (" .. tostring(why) .. "): useless " .. tostring(before) .. " -> "
             .. tostring(zombie:isUseless()) .. (pose and (", " .. pose) or "") .. " | " .. H.describe(zombie))

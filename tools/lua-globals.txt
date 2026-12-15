@@ -4,8 +4,8 @@
 # our own
 Hivelight
 
-# Lua standard library (Kahlua)
-assert error ipairs pairs next pcall print require select tostring tonumber type unpack
+# Lua standard library (Kahlua; it has no next(): test 69 called it in onTick and every tick failed)
+assert error ipairs pairs pcall print require select tostring tonumber type unpack
 setmetatable getmetatable rawget rawset rawequal
 math string table os coroutine
 

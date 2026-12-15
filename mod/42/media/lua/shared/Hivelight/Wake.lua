@@ -76,8 +76,11 @@ local function quietPlayer(p)
     return not Wake.seeQuiet and (p:isInvisible() or p:isGhostMode())
 end
 
+-- Not one queued to leave the world (test 67: woken by the car while it waited in the queue, it stayed
+-- and chased; it is gone in a tick or two anyway)
 local function sleeper(z)
-    return z:isUseless() and not z:isDead() and Zombies.isOwnedHere(z) and Brain.isManaged(z)
+    return z:isUseless() and not z:isDead() and not H.Hibernate.gone[z] and Zombies.isOwnedHere(z)
+        and Brain.isManaged(z)
 end
 
 local function wakeOne(zombie, trigger, detail)

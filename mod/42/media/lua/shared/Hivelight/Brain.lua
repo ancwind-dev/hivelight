@@ -161,7 +161,38 @@ Brain.JUST_LOADED_MS = 2000
 -- zombies it reached a few seconds after they loaded were already in sight: they stood asleep on the
 -- road until the player left, some were woken by the car.
 Brain.JUST_LOADED_DRIVER_MS = 6000
+-- Right by a player too, if the game made it only this long ago (test 65, the Louisville checkpoint): with
+-- the car standing at the gate the game made the crowd real around it, 40 zombies 1-9 tiles from the car
+-- in 0.5 s. Kept where they appeared (closer than FRESH_DRIVE_TILES), the car's noise woke them at 2-4
+-- tiles: 123 chased it. One gone in the frames it appeared in is a flicker; a crowd standing up is not.
+Brain.JUST_CREATED_NEAR_MS = 200
 local bornAt = setmetatable({}, { __mode = "k" })
+-- Hidden until Brain has looked at it (test 68: "zombies appear for milliseconds and vanish"). The game
+-- fades a new character in from transparent at ~0.28 a frame (IsoObject.updateAlpha), fully drawn in ~4
+-- frames; Brain moves one that appeared in sight 1-5 ticks later, so it was seen and gone. By day a zombie
+-- the game makes is kept transparent (alpha set to 0 in OnTick, which runs after IsoWorld.update and before
+-- the frame is drawn) until its first think: then one that stays fades in as usual, one that goes is never
+-- drawn. HIDE_MAX_MS at most, in case nothing reaches it.
+local hiddenAt = setmetatable({}, { __mode = "k" })
+Brain.HIDE_MAX_MS = 1000
+Brain.hiddenNow = 0
+local function keepHidden(now)
+    local n = 0
+    for z, t in pairs(hiddenAt) do
+        -- never an invisible zombie going for someone
+        if now - t > Brain.HIDE_MAX_MS or z:isDead() or not z:getCurrentSquare() or z:getTarget() then
+            hiddenAt[z] = nil
+            if now - t > Brain.HIDE_MAX_MS then count("hidden when created: nothing decided in time, shown") end
+        else
+            pcall(function() z:setAlphaAndTarget(0) end)
+            n = n + 1
+        end
+    end
+    Brain.hiddenNow = n
+end
+-- for the "waits until unseen" line (test 65: some reached ~1 s after they appeared 3-7 tiles from the
+-- car, by the regular slice, not by the newcomer queue): how far it was when it joined that queue
+local intakeDist = setmetatable({}, { __mode = "k" })
 -- A player in a vehicle (any speed) within this many tiles.
 local function inVehicleNear(zombie, tiles)
     for _, p in ipairs(H.players()) do
@@ -177,7 +208,11 @@ local function justLoaded(zombie, now)
     if not t or zombie:getTarget() then return false end
     if now - t > Brain.JUST_LOADED_MS and (now - t > Brain.JUST_LOADED_DRIVER_MS
         or not inVehicleNear(zombie, Brain.HIBERNATE_DRIVER_TILES)) then return false end
-    return H.nearestPlayerDist(zombie:getX(), zombie:getY()) >= Brain.FRESH_DRIVE_TILES
+    if H.nearestPlayerDist(zombie:getX(), zombie:getY()) >= Brain.FRESH_DRIVE_TILES then return true end
+    return now - t <= Brain.JUST_CREATED_NEAR_MS
+end
+local function justAppearedNear(zombie)
+    return H.nearestPlayerDist(zombie:getX(), zombie:getY()) < Brain.FRESH_DRIVE_TILES
 end
 
 -- May this zombie be moved instantly now?
@@ -225,6 +260,14 @@ local function standUpFirst(zombie, d, now)
         count("sitting: moved sitting, a player in a vehicle near")
         return false
     end
+    -- outdoors and only just made by the game (test 66, the Louisville gate on foot): the game sat new
+    -- zombies against the walls 9-32 tiles from the player who had just left the car; stood up to be moved
+    -- they were awake for seconds, 61 came into sight first and stood asleep there, some went for the player
+    if not d.standUntil and not Zombies.isIndoors(zombie) and bornAt[zombie]
+        and now - bornAt[zombie] <= Brain.JUST_LOADED_DRIVER_MS then
+        count("sitting: moved sitting, just loaded")
+        return false
+    end
     if not d.standUntil then
         zombie:setUseless(false)
         zombie:setTurnAlertedValues(math.floor(zombie:getX()) + 1, math.floor(zombie:getY()))
@@ -259,6 +302,11 @@ end
 -- why the last move attempt did not happen, for the "waits until unseen" line
 local lastTry = setmetatable({}, { __mode = "k" })
 local function tried(zombie, why, now)
+    local old = lastTry[zombie]
+    -- right by a player the next frames decide whether it is seen (test 66): say it, once per reason
+    if (not old or old.why ~= why) and justAppearedNear(zombie) and H.Log.verbose() then
+        H.debug("brain", "right by a player, not moved this tick: " .. why .. " | " .. H.describe(zombie))
+    end
     lastTry[zombie] = { why = why, at = now }
 end
 
@@ -273,10 +321,13 @@ local function placeOrWait(zombie, d, now, why)
     end
     if not canPlace() then
         tried(zombie, "no move left this tick (" .. why .. ")", now)
-        if not Zombies.isIndoors(zombie) and inVehicleNear(zombie, Brain.HIBERNATE_DRIVER_TILES)
-            and not H.unwatched(zombie:getCurrentSquare()) then
-            bornAt[zombie] = now        -- not handled yet: still "just loaded" when its turn comes
-            if not urgentSet[zombie] then count("in sight of a car, no move left this tick: first next tick") end
+        -- on foot too (test 66: a reused object appeared 2 tiles from a player who had just left the car,
+        -- got no move that tick and was woken by the running engine 0.2 s later)
+        if not Zombies.isIndoors(zombie) and not H.unwatched(zombie:getCurrentSquare()) then
+            -- not handled yet: still "just loaded" when its turn comes (not one right by a player: that
+            -- one may go only in the frames it appeared in, JUST_CREATED_NEAR_MS)
+            if not justAppearedNear(zombie) then bornAt[zombie] = now end
+            if not urgentSet[zombie] then count("in sight, no move left this tick: first next tick") end
             urgentPush(zombie)
         end
         return true
@@ -446,6 +497,9 @@ local function waitWhy(zombie, d, now)
     end
     parts[#parts + 1] = speed and string.format("car near at %.0f km/h", speed) or "no car near"
     parts[#parts + 1] = "reached by " .. tostring(Brain.via or "?")
+    local idist = intakeDist[zombie]
+    parts[#parts + 1] = idist and string.format("joined the newcomer queue %.0f tiles from a player", idist)
+        or "never in the newcomer queue (no OnZombieCreate: a reused object, or loaded with its chunk)"
     if not instantAllowed(d, now) then parts[#parts + 1] = "instant moves not allowed" end
     local lt = lastTry[zombie]
     if lt then parts[#parts + 1] = "last try " .. (now - lt.at) .. " ms ago: " .. lt.why end
@@ -518,7 +572,8 @@ local function toNest(zombie, d, phase, now)
     local freshPast = drivePast or (not unseen and justLoaded(zombie, now))
     if instantAllowed(d, now) and (inGrace(now) or freshPast or unseen) then
         local how = unseen and H.unwatchedWhy(sq) or drivePast and "just loaded, a player drives past"
-            or freshPast and "just loaded" or H.unwatchedWhy(sq)
+            or freshPast and (justAppearedNear(zombie) and "just appeared right by a player" or "just loaded")
+            or H.unwatchedWhy(sq)
         placeOrWait(zombie, d, now, d.state == "roam" and ("back from the night, " .. how) or how)
         return
     end
@@ -633,6 +688,8 @@ function Brain.think(zombie, phase)
         bornAt[zombie] = now
     end
     Brain.thinkOne(zombie, d, phase, now)
+    -- decided: one that stays is shown (fades in); one leaving the world stays hidden until it is gone
+    if hiddenAt[zombie] and not H.Hibernate.gone[zombie] then hiddenAt[zombie] = nil end
     seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
 end
 
@@ -798,7 +855,9 @@ local function bornIntake()
     local w, nb = Brain.BORN_BUCKET_TILES, Brain.BORN_BUCKETS
     for i = 1, take do
         local z = born[i]
-        local b = math.min(nb, math.floor(H.nearestPlayerDist(z:getX(), z:getY()) / w) + 1)
+        local dist = H.nearestPlayerDist(z:getX(), z:getY())
+        intakeDist[z] = dist
+        local b = math.min(nb, math.floor(dist / w) + 1)
         local q = bornQ[b]
         q[#q + 1] = z
         if b < bornMin then bornMin = b end
@@ -839,6 +898,13 @@ local function onZombieCreate(zombie)
     seenX[zombie], seenY[zombie] = nil, nil
     bornAt[zombie] = getTimestampMs()
     born[#born + 1] = zombie
+    if not isServer() then
+        local phase = State.get()
+        if phase == Phase.DAY or phase == Phase.DAWN then
+            hiddenAt[zombie] = bornAt[zombie]
+            count("hidden when created until Brain decides")
+        end
+    end
 end
 
 local function scanFresh(list, now, phase)
@@ -939,7 +1005,7 @@ local function runUrgent(phase, start)
     local list = urgent
     urgent = {}
     Brain.freshNow = true
-    Brain.via = "urgent: in sight of a car, no move left last tick"
+    Brain.via = "urgent: in sight, no move left last tick"
     for i = 1, #list do
         local z = list[i]
         urgentSet[z] = nil
@@ -947,7 +1013,7 @@ local function runUrgent(phase, start)
             if getTimestampMs() - start >= Brain.budgetMs then
                 urgentPush(z)
             elseif Zombies.isOwnedHere(z) and Brain.isManaged(z) then
-                count("handled first: in sight of a car, no move left last tick")
+                count("handled first: in sight, no move left last tick")
                 H.try("Brain.think", Brain.think, z, phase)
             end
         end
@@ -1017,6 +1083,7 @@ local function nearFirst(list, phase, start)
 end
 
 local function onTick()
+    keepHidden(getTimestampMs())     -- (no next() in Kahlua: test 69, every tick failed)
     if Brain.paused then return end
     local start = getTimestampMs()
     if not Config.get("Enabled") then

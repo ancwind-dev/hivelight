@@ -30,11 +30,16 @@ local Hibernate = {
     WAKE_PER_TICK = 10,     -- zombies brought back at most per tick
     BUDGET_MS = 2,
     FLUSH_BUDGET_MS = 4,    -- taking zombies out (a snapshot each, ~1 ms) per tick; the rest wait a tick
+    -- Near a player (within H.SIGHT.FAR) first, with a budget of their own (test 67, the Louisville gate:
+    -- ~270 queued a second, those 1-4 tiles from the car waited behind hundreds farther away, the car's
+    -- noise woke them in the queue, 17 of 18 chases)
+    FLUSH_NEAR_BUDGET_MS = 8,
     stats = { put = 0, back = 0, dropped = 0, cancelled = 0 },
 }
 H.Hibernate = Hibernate
 
 local queue = {}            -- { zombie, why } to take out at the end of Brain's tick (not while it walks the list)
+local nearQueue = {}        -- the same, near a player: taken out first
 -- zombies taken out (or queued). Not in modData: the game reuses zombie objects, a reused one would carry
 -- the mark; OnZombieCreate (Brain) clears it.
 Hibernate.gone = setmetatable({}, { __mode = "k" })
@@ -68,7 +73,8 @@ end
 function Hibernate.put(zombie, why)
     Hibernate.gone[zombie] = true
     Zombies.homing[zombie] = nil
-    queue[#queue + 1] = { zombie = zombie, why = why }
+    local q = (H.nearestPlayerDist(zombie:getX(), zombie:getY()) < H.SIGHT.FAR) and nearQueue or queue
+    q[#q + 1] = { zombie = zombie, why = why }
     return true
 end
 
@@ -108,27 +114,32 @@ local function takeOut(zombie, why)
 end
 
 -- Called by Brain at the end of its tick. At least one per tick, then up to FLUSH_BUDGET_MS.
-function Hibernate.flush()
-    if #queue == 0 then return end
-    local start = getTimestampMs()
+-- Takes out entries of list (at least one) within budgetMs from start; returns what is left.
+local function drain(list, start, budgetMs)
+    if #list == 0 then return list end
     local i = 1
-    while i <= #queue do
-        local q = queue[i]
+    while i <= #list do
+        local q = list[i]
         i = i + 1
         -- failed: it stays in the world and is handled again (Brain skips zombies marked gone)
         if not H.try("Hibernate.takeOut", takeOut, q.zombie, q.why) then Hibernate.gone[q.zombie] = nil end
-        if getTimestampMs() - start >= Hibernate.FLUSH_BUDGET_MS then break end
+        if getTimestampMs() - start >= budgetMs then break end
     end
-    if i > #queue then
-        queue = {}
-    else
-        local rest = {}
-        for k = i, #queue do rest[#rest + 1] = queue[k] end
-        queue = rest
-    end
+    if i > #list then return {} end
+    local rest = {}
+    for k = i, #list do rest[#rest + 1] = list[k] end
+    return rest
 end
 
-function Hibernate.queued() return #queue end
+function Hibernate.flush()
+    if #queue == 0 and #nearQueue == 0 then return end
+    local start = getTimestampMs()
+    nearQueue = drain(nearQueue, start, Hibernate.FLUSH_NEAR_BUDGET_MS)
+    -- the rest: at least one a tick, as before
+    queue = drain(queue, getTimestampMs(), Hibernate.FLUSH_BUDGET_MS)
+end
+
+function Hibernate.queued() return #queue + #nearQueue end
 
 -- The records, for Refill (read only; take one out with takeRecord).
 function Hibernate.records() return store() end

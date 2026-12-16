@@ -40,5 +40,5 @@
     "Sandbox_Hivelight_Hibernate": "Reserve for zombies with nowhere to sleep",
     "Sandbox_Hivelight_Hibernate_tooltip": "By day, a zombie no player sees and with no free room near to sleep in (every room near is full, open country, the edge of the loaded area) leaves the world into a reserve. Everything about it is remembered: its spot, look, clothes with their blood and holes, a weapon stuck in it, keys and other things it drops at death. At dusk the same zombie comes back on the same spot, when that place is loaded and nobody sees it. The reserve is kept only by this mod: if you remove the mod by day, the zombies in the reserve are lost (remove it at night, or better start a new save without it). Off: such zombies sleep on the street, rooms get crowded.",
     "Sandbox_Hivelight_DebugLog": "Debug log",
-    "Sandbox_Hivelight_DebugLog_tooltip": "Write detailed Hivelight messages to console.txt. For testing and bug reports."
+    "Sandbox_Hivelight_DebugLog_tooltip": "Write detailed messages to the Hivelight log (Zomboid/mod_storage/hivelight). For testing and bug reports."
 }

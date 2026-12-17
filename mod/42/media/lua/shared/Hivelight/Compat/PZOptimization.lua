@@ -29,8 +29,14 @@
 require "Hivelight/Compat"
 local H = Hivelight
 
+-- Without PZ_Optimization the method is missing: look it up first, never call nil. A caught call to nil
+-- still shows in the game's error list (2026-12-17, game reinstalled with Chad Optimizer only, 2 errors at
+-- start).
 local function option(key)
-    local ok, v = pcall(function() return getPerformance():getPzoptOption(key) end)
+    local perf = getPerformance and getPerformance()
+    local get = perf and perf.getPzoptOption
+    if not get then return nil end
+    local ok, v = pcall(get, perf, key)
     if ok and v ~= nil then return tostring(v) end
     return nil
 end

@@ -75,66 +75,19 @@ function Zombies.isSitting(zombie)
     return st ~= nil and string.find(tostring(st), "Sitting") ~= nil
 end
 
--- Lying (sandbox LieOutdoors up to 0.7.0; removed 2026-12-13, sleepers on the street stand, and the ones
--- with no room go into the reserve; this stays for sleepers that lie in older saves): by day a zombie
--- asleep on the street lay on the ground like the dead
--- around it, instead of standing (test 45, the road into Louisville: every room near full, hundreds stood
--- asleep on the road in sight of the car, "a huge number of zombies on the streets").
--- The game's own "fake dead" (FakeDeadZombieState, animation "fakedead": the floor pose at speed 0, still
--- as a corpse). Test 46 used ZombieOnGroundState (after a knock-down) with its get-up timer far ahead: the
--- tester saw them "lying, but moving" (that pose plays at speed 0.8).
--- Only ever from SITTING (ZombieSittingState, on the floor): the graph then goes "sitting" -> "fakedead"
--- directly. Test 47 set fake dead on standing zombies: the graph took "falldown-fakedead" (the death fall,
--- with a ragdoll), the bodies flew across the screen when moved, and 95 zombies DIED: a fake dead zombie
--- that ends up in ZombieOnGroundState (after a fall, or with a ragdoll) is killed by its enter()/execute().
--- So: sit down first (setSitAgainstWall, as indoors), next look sitting -> fake dead. Fake dead cleared ->
--- "onground" -> it gets up 1-3 s later. A fake dead zombie attacks only with a target, a useless one has
--- none. Ours = fake dead and useless (both saved with the zombie, so this holds after a reload).
-Zombies.lieChecks = setmetatable({}, { __mode = "k" })
-
+-- Lying sleepers (sandbox LieOutdoors in 0.7.0 test builds, removed 2026-12-13, never released): a save
+-- from then can still hold one, fake dead and asleep. The game's own fake dead are never asleep, so this
+-- tells ours apart. It gets up the way a knocked-down zombie does: fake dead cleared -> "onground" -> it
+-- stands up 1-3 s later (fine in sight).
 function Zombies.isLying(zombie)
-    if not zombie:isFakeDead() then return false end
-    local d = zombie:getModData()[MD_KEY]
-    return zombie:isUseless() or (d ~= nil and d.lying == true)
+    return zombie:isFakeDead() and zombie:isUseless()
 end
 
--- One step towards lying: "lying" (it lies), "sitting" (sat down / sitting down, call again later), nil
--- (it cannot: stairs).
-function Zombies.lieDown(zombie)
-    local st = tostring(zombie:getCurrentStateName())
-    if zombie:isFakeDead() then
-        -- the sitting flag is cleared once it lies (the graph is past "sitting" by then)
-        if zombie:isSitAgainstWall() and string.find(st, "FakeDead") then zombie:setSitAgainstWall(false) end
-        return "lying"
-    end
-    if zombie:isSitAgainstWall() and zombie:isOnFloor() and string.find(st, "Sitting") then
-        zombie:setFallOnFront(ZombRand(2) == 0)
-        zombie:setFakeDead(true)
-        if not zombie:isFakeDead() then return nil end      -- refused on stairs
-        Zombies.data(zombie).lying = true
-        Zombies.lieChecks[zombie] = getTimestampMs() + 3000
-        return "lying"
-    end
-    if not zombie:isSitAgainstWall() then zombie:setSitAgainstWall(true) end
-    return "sitting"
-end
-
--- Gets up the way a knocked-down zombie does (the game's animation, fine in sight).
 function Zombies.getUp(zombie)
-    local d = Zombies.data(zombie)
-    if d.lieSat and not Zombies.isLying(zombie) then
-        -- sat down on the street to lie, not lying yet: stand up from sitting
-        d.lieSat = nil
-        if Zombies.isSitting(zombie) then
-            zombie:setTurnAlertedValues(math.floor(zombie:getX()) + 1, math.floor(zombie:getY()))
-        end
-        return
-    end
     if not Zombies.isLying(zombie) then return end
-    d.lying, d.lieSat = nil, nil
     zombie:setSitAgainstWall(false)
     zombie:setFakeDead(false)
-    zombie:setOnFloor(true)     -- "fakedead" -> "onground" needs it: from there the game stands it up
+    zombie:setOnFloor(true)
 end
 
 -- In the middle of something that must not be cut short: thumping, climbing, lunging, falling, getting up.
@@ -446,12 +399,11 @@ end
 
 local function startLeg(zombie, h, why)
     local leg = h.plan.legs[h.leg]
-    local lying = Zombies.isLying(zombie)
+    local lying = Zombies.isLying(zombie)     -- (told by the sleep flag: get up before it is cleared)
+    if lying then Zombies.getUp(zombie) end
     zombie:setUseless(false)
     h.lastX, h.lastY, h.stuck = zombie:getX(), zombie:getY(), 0
     if lying then
-        Zombies.data(zombie).lying = true
-        Zombies.getUp(zombie)
         h.getUpUntil = getTimestampMs() + Zombies.GETUP_MS
         Zombies.story(zombie, "lying, getting up")
         return
@@ -573,7 +525,6 @@ Zombies.poseChecks = setmetatable({}, { __mode = "k" })
 -- keep by the object for the zombie it was, a walk above all (it would go on walking the old one's way).
 function Zombies.forget(zombie)
     Zombies.homing[zombie] = nil
-    Zombies.lieChecks[zombie] = nil
     Zombies.poseChecks[zombie] = nil
     stories[zombie] = nil
 end
@@ -586,19 +537,6 @@ local function checkPoses(now)
                 .. ": sitAgainstWall " .. tostring(zombie:isSitAgainstWall()) .. ", onFloor " .. tostring(zombie:isOnFloor())
                 .. ", state " .. tostring(zombie:getCurrentStateName()) .. " | " .. H.describe(zombie))
             if H.Brain then H.Brain.count(ok and "pose check: sitting" or "pose check: NOT sitting") end
-        end
-    end
-    for zombie, at in pairs(Zombies.lieChecks) do
-        if now >= at then
-            Zombies.lieChecks[zombie] = nil
-            local d = zombie:getModData()[MD_KEY]
-            if d and d.lying then
-                local ok = zombie:isFakeDead() and zombie:isOnFloor() and string.find(tostring(zombie:getCurrentStateName()), "FakeDead") ~= nil
-                H.debug("pose", H.zid(zombie) .. (ok and " lies: OK" or " does NOT lie") .. ": fakeDead "
-                    .. tostring(zombie:isFakeDead()) .. ", onFloor " .. tostring(zombie:isOnFloor())
-                    .. ", state " .. tostring(zombie:getCurrentStateName()) .. " | " .. H.describe(zombie))
-                if H.Brain then H.Brain.count(ok and "pose check: lying" or "pose check: NOT lying") end
-            end
         end
     end
 end
@@ -799,7 +737,7 @@ local function teleport(zombie, sq)
     zombie:setLastY(ty + 0.5)
     zombie:setCurrent(sq)
     zombie:setMovingSquareNow()
-    -- lying on the street: it gets up where it was moved to (nobody sees it), in 1-3 s
+    -- lying on the street (an old save): it gets up where it was moved to (nobody sees it), in 1-3 s
     Zombies.getUp(zombie)
     return sq:getMovingObjects():contains(zombie)
 end

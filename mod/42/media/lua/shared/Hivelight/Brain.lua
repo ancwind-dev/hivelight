@@ -465,6 +465,9 @@ end
 -- the zombies awake at dawn does not go to sleep that day and roams as at night (state "wander"). Rolled
 -- once per zombie per calendar day and saved with it, like StayInsideAtNight; sleepers are never chosen
 -- (no waking anyone). At dusk a wanderer is a night roamer like the rest.
+-- Street only (test 77): one chosen inside a closed shop heard the player run past and thumped the door
+-- from inside, "a zombie behind walls and doors woke up". Indoors it sleeps like the rest, and a wanderer
+-- that walks into a building falls asleep there.
 local function dayKey()
     local gt = getGameTime()
     return gt:getYear() * 400 + gt:getMonth() * 32 + gt:getDay()
@@ -472,7 +475,7 @@ end
 
 local function wandersToday(zombie, d)
     local percent = Config.get("DaytimeWanderers") or 0
-    if percent <= 0 or zombie:isUseless() then return false end
+    if percent <= 0 or zombie:isUseless() or indoors(zombie) then return false end
     local key = dayKey()
     if d.wanderKey ~= key then
         d.wanderKey, d.wanders = key, ZombRand(100) < percent

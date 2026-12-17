@@ -1,4 +1,4 @@
--- Compatibility: Chad Optimizer (Workshop 3850632691, mod id ChadOptimizer, checked against payloads 49, 52, 58 and 62).
+-- Compatibility: Chad Optimizer (Workshop 3850632691, mod id ChadOptimizer, checked against payloads 49, 52, 58, 62 and 77).
 -- A performance mod: a Java agent (loaded through ZombieBuddy or its installer) patches the game, and
 -- Lua pieces pace other mods' event handlers. Read for Hivelight 0.7.x, nothing in it touches what we
 -- rely on:
@@ -16,6 +16,13 @@
 --     simulation level; still nothing on sounds, hits, setUseless or teleports. Its A-Life pieces
 --     (ALifeHordePace, ALifeZombieFastPath, ALifeZombieSkip) wrap ProjectALife.HordeRelations.think
 --     and its helpers by table assignment, as Compat/ProjectALife does: the wraps chain in either order.
+--   * payload 77 (2026-12-17): still nothing on sounds, hits, setUseless or teleports. New: zgate (the
+--     far-zombie pacing gate done in Java, same rule: useless and bandits every frame), cellspatial and
+--     bldgspatial (new Lua lookups for other mods, nothing replaced), LeanBanditsUpdate (Bandits2's zombie
+--     handler runs less often for plain zombies: it only clears our flag less often). And AutoSlowGates:
+--     any mod's OnTick / OnRenderTick / OnPlayerUpdate handler that its Java analyzer proves does no work
+--     is parked until a name it reads changes. Ours all do work, so none should be parked; this module
+--     says in the log if one is (WARN), since a parked Brain would leave zombies on the street.
 -- So this module only reports: which of its switches are on this start, which Lua pieces run, so a log
 -- from a player with Chad Optimizer shows what changed under Hivelight.
 
@@ -30,9 +37,10 @@ local GROUPS = {
     { "zombies", { "zombieGate", "zPace", "farLod", "simSteps", "tiered", "zSpread", "zombiePar", "zAnim", "zFast",
                    "animLod", "impostor", "fakeDead" } },
     { "sound and sight", { "worldSound", "sightMemo", "playerLos" } },
-    { "Lua", { "luaPorts", "luaEvFast", "luaCompile", "luaJava", "srvTick", "srvRate" } },
+    { "Lua", { "luaPorts", "luaEvFast", "luaCompile", "luaJava", "srvTick", "srvRate", "autoLgs" } },
 }
-local PIECES = { "Dispatcher", "FarZombiePacing", "LuaFrame", "FrameGates", "ZombieHotPathMemoServer" }
+local PIECES = { "Dispatcher", "FarZombiePacing", "LuaFrame", "FrameGates", "ZombieHotPathMemoServer",
+                 "AutoSlowGates", "LeanBanditsUpdate" }
 
 local function readActive()
     if type(getFileReader) ~= "function" then return nil end
@@ -85,6 +93,28 @@ local function piecesText()
     return string.format("%d of %d Lua pieces not off; %s", running, total, table.concat(parts, ", "))
 end
 
+-- AutoSlowGates decides at game start and again every game minute (a few rescans): look at its list for
+-- a while after start and say once per handler if one of ours is parked.
+local gatesSeen, gateChecks = 0, 0
+local onMinute
+local function checkSlowGates()
+    gateChecks = gateChecks + 1
+    if gateChecks > 30 then Events.EveryOneMinute.Remove(onMinute) return end
+    local A = ChadOptAutoSlowGates
+    if type(A) ~= "table" or type(A.list) ~= "table" then return end
+    for i = gatesSeen + 1, #A.list do
+        local rec = A.list[i]
+        if type(rec) == "table" and string.find(string.lower(tostring(rec.mod) .. " " .. tostring(rec.where)), "hivelight", 1, true) then
+            H.warn("compat", "Chad Optimizer AutoSlowGates parked a Hivelight handler: " .. tostring(rec.where) .. " on "
+                .. tostring(rec.event) .. " (zombies may stop being handled; to switch that piece off create Zomboid/Lua/chad-opt-autoslowgates.off)")
+        end
+    end
+    if #A.list ~= gatesSeen then
+        gatesSeen = #A.list
+        H.info("compat", "Chad Optimizer AutoSlowGates: " .. gatesSeen .. " handlers of other mods parked, state " .. tostring(A.state))
+    end
+end
+
 H.Compat.define({
     id = "ChadOptimizer",
     mods = { "ChadOptimizer" },
@@ -95,5 +125,7 @@ H.Compat.define({
                 H.info("compat", "Chad Optimizer at game start: " .. piecesText())
             end)
         end)
+        onMinute = function() H.try("compat ChadOptimizer gates", checkSlowGates) end
+        Events.EveryOneMinute.Add(onMinute)
     end,
 })

@@ -134,6 +134,16 @@ option Hivelight.StayInsideAtNight
     translation = Hivelight_StayInsideAtNight,
 }
 
+option Hivelight.DaytimeWanderers
+{
+    type = integer,
+    default = 0,
+    min = 0,
+    max = 100,
+    page = Hivelight,
+    translation = Hivelight_DaytimeWanderers,
+}
+
 option Hivelight.Hibernate
 {
     type = boolean,

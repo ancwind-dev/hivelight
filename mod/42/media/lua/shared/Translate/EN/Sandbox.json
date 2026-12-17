@@ -37,6 +37,8 @@
     "Sandbox_Hivelight_StayInsideAtNight": "Sleepers staying in at night, percent",
     "Sandbox_Hivelight_StayInsideAtNight_tooltip": "Share of zombies asleep indoors that sleep through the night instead of going out. Chosen anew each night. They wake up as by day: noise, a hit, a player next to them, a flashlight. 0: everyone goes out.",
     "Sandbox_Hivelight_SitToSleep_tooltip": "Share of zombies asleep indoors that sit down against a wall instead of standing. 0: all stand.",
+    "Sandbox_Hivelight_DaytimeWanderers": "Daytime wanderers, percent",
+    "Sandbox_Hivelight_DaytimeWanderers_tooltip": "Share of zombies that do not go to sleep for the day and roam the streets as at night. Chosen anew each day among the zombies awake at dawn (sleepers stay asleep). 0: everyone sleeps by day.",
     "Sandbox_Hivelight_Hibernate": "Reserve for zombies with nowhere to sleep",
     "Sandbox_Hivelight_Hibernate_tooltip": "By day, a zombie no player sees and with no free room near to sleep in (every room near is full, open country, the edge of the loaded area) leaves the world into a reserve. Everything about it is remembered: its spot, look, clothes with their blood and holes, a weapon stuck in it, keys and other things it drops at death. At dusk the same zombie comes back on the same spot, when that place is loaded and nobody sees it. The reserve is kept only by this mod: if you remove the mod by day, the zombies in the reserve are lost (remove it at night, or better start a new save without it). Off: such zombies sleep on the street, rooms get crowded.",
     "Sandbox_Hivelight_DebugLog": "Debug log",

@@ -461,6 +461,26 @@ local function recheck(zombie, d, phase, now)
     Zombies.walkPlan(zombie, plan, "phase " .. phase .. ", better nest")
 end
 
+-- DaytimeWanderers (2026-12-17, the author: a few awake by day keep the day from being safe): a share of
+-- the zombies awake at dawn does not go to sleep that day and roams as at night (state "wander"). Rolled
+-- once per zombie per calendar day and saved with it, like StayInsideAtNight; sleepers are never chosen
+-- (no waking anyone). At dusk a wanderer is a night roamer like the rest.
+local function dayKey()
+    local gt = getGameTime()
+    return gt:getYear() * 400 + gt:getMonth() * 32 + gt:getDay()
+end
+
+local function wandersToday(zombie, d)
+    local percent = Config.get("DaytimeWanderers") or 0
+    if percent <= 0 or zombie:isUseless() then return false end
+    local key = dayKey()
+    if d.wanderKey ~= key then
+        d.wanderKey, d.wanders = key, ZombRand(100) < percent
+        if d.wanders then count("wanders today (DaytimeWanderers)") end
+    end
+    return d.wanders == true
+end
+
 local function toNest(zombie, d, phase, now)
     if d.state == "homing" then return end
     if d.state == "sleep" then
@@ -487,6 +507,14 @@ local function toNest(zombie, d, phase, now)
             return
         end
         d.woken, d.wokenUntil = nil, nil
+    end
+    if wandersToday(zombie, d) then
+        if d.state ~= "wander" then
+            Zombies.release(zombie, "wanders by day (DaytimeWanderers)")
+            d.state = "wander"
+        end
+        countOnce(d, "wandering by day (DaytimeWanderers)")
+        return
     end
     -- dawn: zombies a player can see set off at once (they walk, and need the whole transition: test 13,
     -- fast-forwarded dawn, 82 still walking home in view in daytime); unseen ones at their jitter
@@ -581,6 +609,7 @@ local function staysInside(zombie, d)
 end
 
 local function toStreet(zombie, d, phase, now)
+    if d.state == "wander" then d.state = "roam" end    -- a daytime wanderer: a night roamer from dusk
     if d.state == "roam" or d.state == "leaving" then return end
     -- awake and climbing, falling, burning, held by a player: later (a sleeper is never busy)
     if not zombie:isUseless() and Zombies.isBusy(zombie) then

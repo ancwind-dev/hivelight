@@ -24,6 +24,7 @@ Config.DEFAULTS = {
     SleepDepth = 2,         -- 1 light, 2 normal, 3 deep
     SitToSleep = 40,        -- % of zombies asleep indoors that sit down against a wall
     StayInsideAtNight = 20, -- % of sleepers indoors that sleep through the night instead of going out
+    DaytimeWanderers = 0,   -- % of zombies awake at dawn that do not go to sleep that day (roam like at night)
     Hibernate = true,       -- by day, zombies with no loaded room near leave the world, back at dusk (Hibernate.lua)
     DebugLog = false,
 }

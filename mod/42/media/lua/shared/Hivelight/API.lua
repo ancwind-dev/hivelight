@@ -102,7 +102,7 @@ function API.getZombieState(zombie)
     if H.Zombies and H.Zombies.homing[zombie] then return "walking" end
     local d = zombie:getModData().Hivelight
     if d and d.wokenUntil then return "woken" end
-    if d and d.state == "roam" then return "roaming" end
+    if d and (d.state == "roam" or d.state == "wander") then return "roaming" end
     return "awake"
 end
 

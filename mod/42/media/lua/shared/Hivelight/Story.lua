@@ -139,6 +139,7 @@ local function zombieActivity(z)
     end
     if d and d.woken then return "woken (" .. d.woken .. ")" end
     if d and d.state == "roam" then return "roaming (night)" end
+    if d and d.state == "wander" then return "wandering by day" end
     if d then return "awake, " .. tostring(d.state) end
     return "awake, not handled yet"
 end

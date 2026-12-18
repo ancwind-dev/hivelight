@@ -1,4 +1,4 @@
--- Compatibility: Bandits (Workshop 3836431352 "Bandits V2", mod id Bandits2; checked against its 42.22 files).
+-- Compatibility: Bandits (Workshop 3268487204 "Bandits V2", mod id Bandits2; checked against its 42.22 files).
 -- Bandits are zombies to the game: an IsoZombie that Bandits drives with its own brain. What matters to us:
 --   * it uses setUseless itself: a bandit far from players is set useless ("not updated by this mod"),
 --     seated bandits too. Hivelight reads useless as "asleep": without this module it would take
@@ -134,11 +134,61 @@ local function wrapRagdoll()
     H.info("compat", "Bandits: its zombie update skips Hivelight sleepers (BanditCompatibility.IsRagdoll wrapped)")
 end
 
+-- Bandit strongholds (the author's idea list, 2026-12-18). Bandits' "Defenders" take over a house
+-- (BanditServerSpawner spawnHouse: windows barricaded, red lights on, curtains shut) and stay in it with
+-- program "Defend" (brain.programFallback keeps it when the current program changes in a fight). Their
+-- brains are in Bandits' global mod data, BanditClusters (32 tables, id -> brain), with bornCoords: the
+-- spawn square inside the house, rewritten to the bandit's position at every save. A building that holds
+-- a living defender is not a nest: no zombie is walked or moved into it and the reserve does not refill
+-- it. A dead bandit's brain is removed (BanditBrain.Remove in its OnZombieDead), so when the last defender
+-- dies the house is a nest again. Scanned every 10 game minutes; a building once found for a defender is
+-- kept while that defender lives (it may be in the yard at the next save).
+local strongholds, defenderHome = {}, {}
+local strongholdCount = -1          -- -1: not scanned yet (the first scan always writes its line)
+
+local function buildingKeyAt(x, y, z)
+    local room = getWorld():getMetaGrid():getRoomAt(math.floor(x), math.floor(y), math.floor(z or 0))
+    local def = room and room:getBuilding()
+    return def and def:getIDString() or nil
+end
+
+local function scanStrongholds()
+    local clusters = BanditClusters
+    if type(clusters) ~= "table" then return end
+    local alive, found, n, defenders = {}, {}, 0, 0
+    for _, cluster in pairs(clusters) do
+        if type(cluster) == "table" then
+            for id, brain in pairs(cluster) do
+                if type(brain) == "table" and brain.programFallback == "Defend" then
+                    defenders = defenders + 1
+                    alive[id] = true
+                    local c = brain.bornCoords
+                    local key = type(c) == "table" and tonumber(c.x) and tonumber(c.y)
+                        and buildingKeyAt(tonumber(c.x), tonumber(c.y), tonumber(c.z)) or nil
+                    if key then defenderHome[id] = key end
+                    key = defenderHome[id]
+                    if key and not found[key] then found[key], n = true, n + 1 end
+                end
+            end
+        end
+    end
+    for id in pairs(defenderHome) do
+        if not alive[id] then defenderHome[id] = nil end
+    end
+    if n ~= strongholdCount then
+        H.info("compat", string.format("Bandits: %d stronghold buildings (%d defenders) are not nests", n, defenders))
+    end
+    strongholds, strongholdCount = found, n
+end
+
 H.Compat.define({
     id = "Bandits",
     mods = { "Bandits2", "Bandits" },
     init = function(API)
         API.addZombieFilter("Bandits", function(zombie) return not isBandit(zombie) end)
+        API.addNestFilter("Bandits", function(def) return not strongholds[def:getIDString()] end)
+        Events.OnGameStart.Add(function() H.try("compat Bandits strongholds", scanStrongholds) end)
+        Events.EveryTenMinutes.Add(function() H.try("compat Bandits strongholds", scanStrongholds) end)
         if not isServer() then
             H.try("compat Bandits wrap", wrapRagdoll)
             Events.OnZombieUpdate.Add(keepAsleep)

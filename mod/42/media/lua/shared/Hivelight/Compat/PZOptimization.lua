@@ -23,6 +23,10 @@
 --     Lua, ours included, still runs on the game thread only.
 --   * Experiments that change zombie updates (zombieSimLodTiles, zombieLadder, luaZombieDirtySkip,
 --     zombieLateApply, entityUpdateAlerted, zombieCheckSpread) are off by default.
+--   * b42.23.0-20261217-1945 (read 2026-12-18): new zombies are dressed on the main thread (the HumanVisual
+--     race of issue #86, seen in -debug games); simSlice spreads a fixed simulation step over the frames
+--     when "Simulation rate" is on (off by default). Logged below, so a log with the interval on is read
+--     right (zombies may be updated between our OnTick calls in parts).
 -- So nothing to change: this module writes its settings to the log, so a test log can be read right, and
 -- warns about the two that would hurt us.
 
@@ -44,7 +48,7 @@ end
 local KEYS = { "luaZombieLod", "luaZombieHz", "luaZombieLodNear", "luaZombieBudgetUs", "luaZombieWriters",
     "luaZombieExempt", "luaZombieDirtySkip", "entityUpdateParallel", "entityUpdateLuaReplay", "zombieSimLodTiles",
     "zombieLadder", "zombieLateApply", "entityUpdateAlerted", "zombieCheckSpread", "luaTickHz", "luaTickAdaptive",
-    "luaTickCheapUs", "luaTickMaxStaleFrames", "luaTickModsEveryFrame", "luaTickModsCapped" }
+    "luaTickCheapUs", "luaTickMaxStaleFrames", "luaTickModsEveryFrame", "luaTickModsCapped", "simSlice" }
 
 H.Compat.define({
     id = "PZOptimization",

@@ -23,6 +23,10 @@
 --     any mod's OnTick / OnRenderTick / OnPlayerUpdate handler that its Java analyzer proves does no work
 --     is parked until a name it reads changes. Ours all do work, so none should be parked; this module
 --     says in the log if one is (WARN), since a parked Brain would leave zombies on the street.
+--   * beta payload 80 (2026-12-18, branch "beta", not the default): metagridmem loads map cells' room and
+--     building lists lazily and patches IsoMetaGrid.getBuildingsIntersecting / getRoomsIntersecting (Nests
+--     uses the first), kahluacompact stores Lua tables more compactly, gridspread spreads LoadGridsquare.
+--     Same answers by design; nothing to change, to be checked in game if the beta is chosen.
 -- So this module only reports: which of its switches are on this start, which Lua pieces run, so a log
 -- from a player with Chad Optimizer shows what changed under Hivelight.
 

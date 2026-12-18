@@ -23,4 +23,4 @@ isoToScreenX isoToScreenY getTextManager UIFont getPerformance
 ModData addZombiesInOutfit
 
 # other mods: their global tables, read only by Compat modules (nil when the mod is not active)
-SpawnSelector ChadOptimizerPorts ChadOptAutoSlowGates BanditUtils GetBanditClusterData BanditCompatibility ProjectALife
+SpawnSelector ChadOptimizerPorts ChadOptAutoSlowGates BanditUtils GetBanditClusterData BanditClusters BanditCompatibility ProjectALife

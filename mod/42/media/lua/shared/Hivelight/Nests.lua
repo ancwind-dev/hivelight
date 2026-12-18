@@ -627,6 +627,9 @@ end
 
 -- Returns the square and the room's key, or nil and what each room said (for the log).
 function Nests.refillSpot(def, added)
+    -- a building another mod took out (API.addNestFilter) is not refilled either (2026-12-18: refill skipped
+    -- the filter, so a Bandits stronghold could have been refilled)
+    if not Bus.allow("NestFilter", def) then return nil, "refused by another mod" end
     local counts = roomCounts()
     local rooms = def:getRooms()
     local n = rooms:size()

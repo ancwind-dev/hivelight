@@ -27,6 +27,14 @@
 --     race of issue #86, seen in -debug games); simSlice spreads a fixed simulation step over the frames
 --     when "Simulation rate" is on (off by default). Logged below, so a log with the interval on is read
 --     right (zombies may be updated between our OnTick calls in parts).
+--   * b42.23.0-20261218-1407 to 20261219-1346 (source compared 2026-12-19): three passes on by default, dsFast,
+--     loops and branches, rewrite containers, loops and conditions of IsoZombie, IsoMovingObject,
+--     VirtualZombieManager, WorldSoundManager, LuaEventManager, IsoMetaCell and BuildingDef to give the same
+--     answers: the idle state still skips useless zombies, a square's list is searched in full when a moved
+--     zombie is not at its remembered place, events with no listener are skipped and one added later is seen.
+--     Ragdolls from melee blows (ragdollMelee, off by default) leave out zombies that lie, sit or play dead.
+--   * luaLoadStream (on): a chunk unloaded while it still loads can throw to the main menu (issue #159, open,
+--     same code in 20261219-1346). Not ours; logged, so such a crash is recognised.
 -- So nothing to change: this module writes its settings to the log, so a test log can be read right, and
 -- warns about the two that would hurt us.
 
@@ -48,7 +56,8 @@ end
 local KEYS = { "luaZombieLod", "luaZombieHz", "luaZombieLodNear", "luaZombieBudgetUs", "luaZombieWriters",
     "luaZombieExempt", "luaZombieDirtySkip", "entityUpdateParallel", "entityUpdateLuaReplay", "zombieSimLodTiles",
     "zombieLadder", "zombieLateApply", "entityUpdateAlerted", "zombieCheckSpread", "luaTickHz", "luaTickAdaptive",
-    "luaTickCheapUs", "luaTickMaxStaleFrames", "luaTickModsEveryFrame", "luaTickModsCapped", "simSlice" }
+    "luaTickCheapUs", "luaTickMaxStaleFrames", "luaTickModsEveryFrame", "luaTickModsCapped", "simSlice",
+    "dsFast", "loops", "branches", "luaLoadStream", "ragdollMelee", "ragdollMeleeAtBlow" }
 
 H.Compat.define({
     id = "PZOptimization",

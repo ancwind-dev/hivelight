@@ -66,6 +66,7 @@ H.LOG_LEGEND = {
     "[scene]    every 10 s: where the player is, what they do, what zombies are around them and what they are doing",
     "[player]   the player changed something: invisible/god/ghost mode, light on/off, game speed, entered or left a building, teleported",
     "[summary]  every 10 s: zombie counts by state and the brain's decisions in the last 10 s",
+    "[weather]  heavy rain, snow or fog began to count as night, or cleared (sandbox WeatherAsNight)",
     "[street]   PROBLEM CANDIDATE: an awake zombie on the street near a player in daytime (once per zombie, with the reason)",
     "[place]    a zombie moved instantly where no player could see it, or while time is fast-forwarded (into a nest by day, out to the street by night)",
     "[stack]    every 10 s if any: zombies sharing a tile with another, with examples",

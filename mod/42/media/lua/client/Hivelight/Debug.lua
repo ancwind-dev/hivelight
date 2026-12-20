@@ -91,6 +91,19 @@ function Debug.jumpTo(which)
     say(string.format("Time: %02d:%02d (%s)", math.floor(hour), math.floor((hour % 1) * 60), which))
 end
 
+-- Weather (SP): the game's own climate override, as its climate panel sets it, so the rain or fog is also
+-- seen. nil: the game decides again.
+function Debug.weather(rain, fog)
+    H.info("menu", "clicked: weather rain " .. tostring(rain) .. ", fog " .. tostring(fog))
+    local cm = getClimateManager()
+    for id, v in pairs({ [3] = rain or -1, [5] = fog or -1 }) do    -- ClimateManager.FLOAT_PRECIPITATION_INTENSITY, FLOAT_FOG_INTENSITY
+        local f = cm:getClimateFloat(id)
+        f:setEnableAdmin(v >= 0)
+        if v >= 0 then f:setAdminValue(v) end
+    end
+    say(rain and "Weather: " .. (rain > 0 and "heavy rain" or fog > 0 and "thick fog" or "clear") or "Weather: the game decides")
+end
+
 -- Every zombie within AREA_TILES of the player: an action, and a count of what they were doing.
 function Debug.area(action)
     local p = getPlayer()
@@ -217,6 +230,10 @@ local function onFillMenu(playerNum, context, worldobjects, test)
         menu:addOption("Time: 2 min before dusk", "dusk", Debug.jumpTo)
         menu:addOption("Time: 2 min before dawn begins", "dawn", Debug.jumpTo)
         menu:addOption("Time: noon", "noon", Debug.jumpTo)
+        menu:addOption("Weather: heavy rain", 0.9, Debug.weather, 0)
+        menu:addOption("Weather: thick fog", 0, Debug.weather, 0.9)
+        menu:addOption("Weather: clear", 0, Debug.weather, 0)
+        menu:addOption("Weather: let the game decide", nil, Debug.weather)
     end
     menu:addOption("Zombies within " .. Debug.AREA_TILES .. " tiles: sleep", "sleep", Debug.area)
     menu:addOption("Zombies within " .. Debug.AREA_TILES .. " tiles: wake", "wake", Debug.area)
@@ -368,7 +385,7 @@ local function build()
     end
     local gt = getGameTime()
     panel[1] = string.format("Hivelight %s | phase %s%s | %02d:%02d | speed %s%s", H.VERSION, tostring(State.get()),
-        State.forced and " (forced)" or "", gt:getHour(), gt:getMinutes(), tostring(getGameSpeed()),
+        State.forced and " (forced)" or (H.Weather and H.Weather.isBad()) and " (weather)" or "", gt:getHour(), gt:getMinutes(), tostring(getGameSpeed()),
         H.Brain.paused and " | AUTOMATION OFF" or "")
     panel[2] = string.format("loaded %d: asleep %d (sit %d), walking %d, woken %d, chasing %d, roam %d, other awake %d, not ours %d",
         list:size(), counts.asleep, sitting, counts.walking, counts.woken, counts.chasing, counts.roam, counts.awake, counts.other)

@@ -7,6 +7,7 @@ require "Hivelight/Core"
 require "Hivelight/Config"
 require "Hivelight/Phase"
 require "Hivelight/State"
+require "Hivelight/Weather"
 require "Hivelight/Net"
 require "Hivelight/Zombies"
 require "Hivelight/API"
@@ -18,7 +19,7 @@ H.Server = Server
 
 local function sendPhase(player)
     if not isServer() then return end   -- SP: nobody to tell
-    local args = { phase = State.phase }
+    local args = { phase = State.phase, weatherStart = Phase.weather and Phase.weather.start or nil }
     if player then
         H.debug("net", "send phase " .. tostring(State.phase) .. " to " .. tostring(player:getUsername()))
         sendServerCommand(player, Net.MODULE, Net.PHASE, args)
@@ -32,15 +33,20 @@ local lastHeartbeatHour = nil
 
 function Server.refresh(source)
     if not Config.get("Enabled") then return end
-    local phase = State.forced or Phase.now()
+    local clock = Phase.now()
+    local phase, start = H.Weather.apply(clock)
+    if State.forced then phase, start = State.forced, nil end
+    Phase.weather = start and { phase = phase, start = start } or nil
+    if not State.forced and phase ~= clock then source = "weather: " .. H.Weather.text() end
     if State.set(phase, source or "clock") then sendPhase(nil) end
 
     local hour = getGameTime():getHour()
     if hour ~= lastHeartbeatHour then
         lastHeartbeatHour = hour
         local dusk, dawn = Phase.hours()
-        H.debug("phase", string.format("heartbeat: phase %s, time %.2f, dusk %.2f, dawn %.2f, forced %s, game speed %d",
-            tostring(State.phase), getGameTime():getTimeOfDay(), dusk, dawn, tostring(State.forced), getGameSpeed()))
+        H.debug("phase", string.format("heartbeat: phase %s, time %.2f, dusk %.2f, dawn %.2f, forced %s, game speed %d, %s%s",
+            tostring(State.phase), getGameTime():getTimeOfDay(), dusk, dawn, tostring(State.forced), getGameSpeed(),
+            H.Weather.text(), H.Weather.isBad() and " (counts as night)" or ""))
     end
 end
 

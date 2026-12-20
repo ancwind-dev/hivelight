@@ -72,7 +72,7 @@ end)
 |---|---|---|
 | `API.VERSION` | везде | версия API (сейчас 2) |
 | `API.PHASE.DAY / DUSK / NIGHT / DAWN` | везде | имена фаз (`"day"`, `"dusk"`, `"night"`, `"dawn"`) |
-| `API.getPhase()` | везде | текущая фаза |
+| `API.getPhase()` | везде | текущая фаза (с настройкой «Непогода как ночь» может быть ночь и днём) |
 | `API.isNight()` | везде | сумерки или ночь |
 | `API.isDay()` | везде | день |
 | `API.onPhaseChanged(owner, fn)` | везде | `fn(new, old, source)` при смене фазы |

@@ -461,9 +461,25 @@ local function recheck(zombie, d, phase, now)
     Zombies.walkPlan(zombie, plan, "phase " .. phase .. ", better nest")
 end
 
+-- The roll of a zombie for a day or a night, 0-99, the same every time it is asked (test 82). The game drops
+-- our data when the zombie's chunk unloads: rolled anew at every return, 58 daytime wanderers were down to
+-- none by 13:00, each put to bed when the player came back. What the game does keep is the persistent
+-- outfit number (outfit and one of 500 seeds), so the roll is made from it. Bit 15 says that the hat fell
+-- off and is left out. Two zombies with one number roll alike; without a number the roll is random.
+local ROLL_P = 1000003    -- prime; its square stays exact in a double
+local function steadyRoll(zombie, key, salt)
+    local id = zombie:getPersistentOutfitID()
+    if not id or id == 0 then return ZombRand(100) end
+    if id < 0 then id = id + 4294967296 end
+    if id % 65536 >= 32768 then id = id - 32768 end
+    local h = (id % ROLL_P + (key % 10007) * 97 + salt) % ROLL_P
+    for i = 1, 3 do h = (h * h + h * 31 + id % 9973 + i) % ROLL_P end
+    return h % 100
+end
+
 -- DaytimeWanderers (2026-12-17, the author: a few awake by day keep the day from being safe): a share of
 -- the zombies awake at dawn does not go to sleep that day and roams as at night (state "wander"). Rolled
--- once per zombie per calendar day and saved with it, like StayInsideAtNight; sleepers are never chosen
+-- once per zombie per calendar day (steadyRoll), like StayInsideAtNight; sleepers are never chosen
 -- (no waking anyone). At dusk a wanderer is a night roamer like the rest.
 -- Street only (test 77): one chosen inside a closed shop heard the player run past and thumped the door
 -- from inside, "a zombie behind walls and doors woke up". Indoors it sleeps like the rest, and a wanderer
@@ -478,7 +494,7 @@ local function wandersToday(zombie, d)
     if percent <= 0 or zombie:isUseless() or indoors(zombie) then return false end
     local key = dayKey()
     if d.wanderKey ~= key then
-        d.wanderKey, d.wanders = key, ZombRand(100) < percent
+        d.wanderKey, d.wanders = key, steadyRoll(zombie, key, 11) < percent
         if d.wanders then count("wanders today (DaytimeWanderers)") end
     end
     return d.wanders == true
@@ -590,8 +606,8 @@ local function toNest(zombie, d, phase, now)
 end
 
 -- StayInsideAtNight: a share of the sleepers indoors sleeps through the night (the tester: "not all of
--- them should go out, leave some 20% in the houses"). Rolled once per zombie per night and saved with it,
--- so a reload or a second look does not roll again. The night is named by the calendar day of its dusk
+-- them should go out, leave some 20% in the houses"). Rolled once per zombie per night (steadyRoll),
+-- so a reload or a second look gives the same answer. The night is named by the calendar day of its dusk
 -- (hours before noon belong to the night before).
 local function nightKey()
     local gt = getGameTime()
@@ -605,7 +621,7 @@ local function staysInside(zombie, d)
     if percent <= 0 or d.state ~= "sleep" or not zombie:isUseless() or not indoors(zombie) then return false end
     local key = nightKey()
     if d.stayKey ~= key then
-        d.stayKey, d.stays = key, ZombRand(100) < percent
+        d.stayKey, d.stays = key, steadyRoll(zombie, key, 5003) < percent
         if d.stays then count("stays in tonight (StayInsideAtNight)") end
     end
     return d.stays == true

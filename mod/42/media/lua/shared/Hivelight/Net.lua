@@ -1,6 +1,6 @@
 -- Network command names. Every client <-> server message of the mod goes through module "Hivelight".
 --
---   server -> client  phase    { phase = "night" }               on change, and as the answer to hello
+--   server -> client  phase    { phase = "night", weatherStart }  on change, and as the answer to hello
 --   client -> server  hello    {}                                client finished loading, wants the state
 --
 --   Zombie commands (MP: the server forwards them to the zombie's owner, see docs/RESEARCH.md):

@@ -8,11 +8,12 @@ require "Hivelight/State"
 require "Hivelight/Net"
 require "Hivelight/Zombies"
 local H = Hivelight
-local State, Net, Zombies = H.State, H.Net, H.Zombies
+local Phase, State, Net, Zombies = H.Phase, H.State, H.Net, H.Zombies
 
 local handlers = {}
 
 handlers[Net.PHASE] = function(args)
+    Phase.weather = type(args.weatherStart) == "number" and { phase = args.phase, start = args.weatherStart } or nil
     State.set(args.phase, "server")
 end
 

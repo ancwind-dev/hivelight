@@ -63,6 +63,11 @@ function Phase.hours()
     return Config.get("DuskHour"), Config.get("DawnHour")
 end
 
+function Phase.hoursToDusk()
+    local dusk = Phase.hours()
+    return wrap(dusk - getGameTime():getTimeOfDay())
+end
+
 -- Sandbox DayNightCycle (1 Normal, 2 Endless Day, 3 Endless Night): the light never changes, the clock
 -- goes on. The season then reports dawn = dusk = 0 (42.22, ErosionSeason.setDaylightData), which read as
 -- day for ever. Hivelight follows the light: endless night = night, endless day = day, whatever the hours.
@@ -86,9 +91,23 @@ end
 
 function Phase.isNightLike(phase) return phase == Phase.DUSK or phase == Phase.NIGHT end
 
--- How far the clock is into a transition phase (DUSK or DAWN), 0..1. Brain spreads zombies over the
--- transition with it. 1 when there is no transition, or the clock is outside it (a forced phase).
+-- A transition the weather made, not the clock: { phase, start } (world age in hours), else nil. Set by the
+-- authority (ServerMain) and by MP clients from the server's phase command.
+Phase.weather = nil
+
+-- How far we are into a transition phase (DUSK or DAWN), 0..1. Brain spreads zombies over the transition
+-- with it. 1 when there is no transition, or the clock is outside it (a forced phase).
 function Phase.progress(phase)
+    local w = Phase.weather
+    if w and w.phase == phase then
+        local tr = Config.get("TransitionMinutes") / 60
+        if tr <= 0 then return 1 end
+        return math.max(0, math.min(1, (getGameTime():getWorldAgeHours() - w.start) / tr))
+    end
+    return Phase.clockProgress(phase)
+end
+
+function Phase.clockProgress(phase)
     local dusk, dawn = Phase.hours()
     local night = wrap(dawn - dusk)
     local tr = math.min(Config.get("TransitionMinutes") / 60, night / 2)

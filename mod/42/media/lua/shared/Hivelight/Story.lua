@@ -182,7 +182,7 @@ end
 function Story.noteStreet(zombie, reason) Story.street[tostring(zombie)] = reason end
 function Story.noteStreetSeen(n) if n > Story.streetMaxSeen then Story.streetMaxSeen = n end end
 
-local LEGIT = { ["chasing"] = true }
+local LEGIT = { ["chasing"] = true, ["wandering by day (DaytimeWanderers)"] = true }
 
 local function chapterEnd(oldPhase)
     if not oldPhase then return end

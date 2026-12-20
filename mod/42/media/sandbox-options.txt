@@ -144,6 +144,16 @@ option Hivelight.DaytimeWanderers
     translation = Hivelight_DaytimeWanderers,
 }
 
+option Hivelight.WeatherAsNight
+{
+    type = enum,
+    numValues = 4,
+    default = 1,
+    page = Hivelight,
+    translation = Hivelight_WeatherAsNight,
+    valueTranslation = Hivelight_WeatherAsNight,
+}
+
 option Hivelight.Hibernate
 {
     type = boolean,

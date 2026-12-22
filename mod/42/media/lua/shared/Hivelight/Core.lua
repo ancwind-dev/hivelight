@@ -415,10 +415,10 @@ function Perf.add(name, t0)
     local dt = getTimestampMs() - t0
     local p = Perf.parts[name]
     if not p then
-        p = { sum = 0, max = 0 }
+        p = { sum = 0, max = 0, calls = 0 }
         Perf.parts[name] = p
     end
-    p.sum = p.sum + dt
+    p.sum, p.calls = p.sum + dt, p.calls + 1
     if dt > p.max then p.max = dt end
 end
 -- wrap fn so its time is counted under name (errors still go through H.try)
@@ -432,14 +432,18 @@ end
 function Perf.take()
     local now = getTimestampMs()
     local secs = math.max(0.001, (now - Perf.since) / 1000)
-    local ticks = math.max(1, Perf.ticks)
+    -- PZ_Optimization may call the counter below 60 times a second and Brain on every frame (test 84: "4.5 ms
+    -- a tick" was 0.3 ms): the larger number is the real one
+    local brain = Perf.parts["brain"]
+    local ticks = math.max(1, math.max(Perf.ticks, brain and brain.calls or 0))
     local total, parts = 0, {}
     for name, p in pairs(Perf.parts) do
         total = total + p.sum
         parts[#parts + 1] = string.format("%s %.2f (max %d)", name, p.sum / ticks, p.max)
     end
     table.sort(parts)
-    local text = string.format("%.0f ticks/s, Hivelight %.2f ms/tick: ", Perf.ticks / secs, total / ticks)
+    local text = string.format("%.0f ticks/s, Hivelight %.2f ms/tick, %.1f %% of the time: ", ticks / secs, total / ticks,
+        total / secs / 10)
         .. (#parts > 0 and table.concat(parts, ", ") or "nothing")
     Perf.parts, Perf.ticks, Perf.since = {}, 0, now
     Perf.last, Perf.lastMs = text, total / ticks

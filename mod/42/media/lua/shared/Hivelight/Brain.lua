@@ -40,6 +40,11 @@ local Brain = {
     SLICE_MIN = 16,             -- zombies checked per tick, at least ... (40 visited 70 zombies ~140 times a second)
     SLICE_ROUND_TICKS = 20,     -- ... and enough to visit every zombie within this many ticks
     BUDGET_MS = 2,              -- but stop for this tick after this much real time
+    -- OnTick runs every frame. Test 84, no frame limit: 400-1000 frames a second, the same 9 sleepers were
+    -- checked in each one, a quarter of the game's time. The regular check runs this often at most (every
+    -- frame at 60 fps); newcomers and hiding them stay on every frame.
+    SLICE_MS = 15,
+    sliceAt = 0,                -- when the regular check may run next
     STARTS_MIN = 4,             -- new walks (pathfinding) per second, at least ...
     STARTS_MAX = 12,            -- ... growing with the population up to this
     PLACES_PER_TICK = 10,       -- instant moves per tick
@@ -1129,7 +1134,12 @@ local function onTick()
     if n == 0 then return end
 
     nearFirst(list, phase, start)
-    local slice = math.min(n, math.max(Brain.SLICE_MIN, math.ceil(n / Brain.SLICE_ROUND_TICKS)))
+    local slice = 0
+    if start >= Brain.sliceAt then
+        -- from the planned time, not from now: at 75 fps it would otherwise run every second frame
+        Brain.sliceAt = math.max(Brain.sliceAt + Brain.SLICE_MS, start)
+        slice = math.min(n, math.max(Brain.SLICE_MIN, math.ceil(n / Brain.SLICE_ROUND_TICKS)))
+    end
     for i = 1, slice do
         if Brain.cursor >= n then Brain.cursor = 0 end
         local zombie = list:get(Brain.cursor)

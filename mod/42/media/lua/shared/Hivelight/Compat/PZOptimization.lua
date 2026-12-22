@@ -33,8 +33,12 @@
 --     answers: the idle state still skips useless zombies, a square's list is searched in full when a moved
 --     zombie is not at its remembered place, events with no listener are skipped and one added later is seen.
 --     Ragdolls from melee blows (ragdollMelee, off by default) leave out zombies that lie, sit or play dead.
---   * luaLoadStream (on): a chunk unloaded while it still loads can throw to the main menu (issue #159, open,
---     same code in 20261219-1346). Not ours; logged, so such a crash is recognised.
+--   * luaLoadStream (on): up to 20261219-1346 a chunk unloaded while it still loaded could throw to the main
+--     menu (issue #159). Fixed by its author in 20261219-1613 from the report, not reproduced. Not ours.
+--   * b42.23.0-20261219-1613 to 20261221-1804 (source compared 2026-12-22): IsoZombie, VirtualZombieManager,
+--     WorldSoundManager and LuaEventManager unchanged. Events passed on from a worker keep their arguments
+--     (issue #89; OnZombieUpdate could get nil). simSlice no longer freezes the game (20261220-1137). New door,
+--     barricade and curtain overrides only touch sounds, off by default (bugFixes, sound3d).
 -- So nothing to change: this module writes its settings to the log, so a test log can be read right, and
 -- warns about the two that would hurt us.
 

@@ -26,6 +26,7 @@ Config.DEFAULTS = {
     StayInsideAtNight = 20, -- % of sleepers indoors that sleep through the night instead of going out
     DaytimeWanderers = 0,   -- % of zombies awake at dawn that do not go to sleep that day (roam like at night)
     WeatherAsNight = 1,     -- 1 off, 2 heavy rain or snow, 3 thick fog, 4 both: zombies come out by day (Weather.lua)
+    BigHives = false,       -- hospitals, prisons, police stations, malls hold more and draw sleepers from afar (Hives.lua)
     Hibernate = true,       -- by day, zombies with no loaded room near leave the world, back at dusk (Hibernate.lua)
     DebugLog = false,
 }

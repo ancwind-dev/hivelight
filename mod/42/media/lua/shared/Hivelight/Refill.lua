@@ -55,6 +55,12 @@ local function enabled()
     return Hibernate.enabled()
 end
 
+-- Deaths and the player's bases are noted for the refill and for big hives (Hives.draws), either one on.
+local function noting()
+    if isClient() or isServer() or not Config.get("Enabled") then return false end
+    return Hibernate.enabled() or H.Hives.enabled()
+end
+
 local function entryFor(def, create)
     local key = Nests.buildingKey(def)
     if not key then return nil end
@@ -100,7 +106,7 @@ local function notePresence()
 end
 
 local function onZombieDead(zombie)
-    if not zombie or isClient() or isServer() or not enabled() then return end
+    if not zombie or not noting() then return end
     local sq = zombie:getCurrentSquare()
     local b = sq and sq:getBuilding()
     local def = b and b:getDef()
@@ -125,6 +131,15 @@ local function onZombieDead(zombie)
         e.base and " (the player's base: never)" or ""))
 end
 Events.OnZombieDead.Add(function(zombie) H.try("Refill.onZombieDead", onZombieDead, zombie) end)
+
+-- Big hives: draw nobody into this building? The player's base, or zombies died in it and a player was
+-- there less than AFTER_HOURS ago (the same wait as for the refill).
+function Refill.quiet(def)
+    if not ModData.exists("Hivelight_Refill") then return false end
+    local e = entryFor(def, false)
+    if not e then return false end
+    return e.base == true or ((e.k or 0) > 0 and hours() - (e.lp or 0) < Refill.AFTER_HOURS)
+end
 
 -- The building being refilled now (one at a time).
 local job = nil
@@ -254,13 +269,13 @@ end
 -- Called by Brain every tick (Hivelight on).
 local presenceAt, scanAt = 0, 0
 function Refill.tick(now)
-    if isClient() or isServer() or not Hibernate.enabled() then
-        job = nil
-        return
-    end
-    if now - presenceAt >= Refill.PRESENCE_MS then
+    if noting() and now - presenceAt >= Refill.PRESENCE_MS then
         presenceAt = now
         notePresence()
+    end
+    if not enabled() then
+        job = nil
+        return
     end
     if State.get() ~= Phase.DAY then
         job = nil

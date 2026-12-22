@@ -173,6 +173,11 @@ local function onFillMenu(playerNum, context, worldobjects, test)
         local refill = menu:addOption(H.Refill.text())
         refill.notAvailable = true
     end
+    local me = getSpecificPlayer(playerNum)
+    if H.Hives and H.Hives.enabled() and me then
+        local hives = menu:addOption(H.Hives.text(me:getX(), me:getY()))
+        hives.notAvailable = true
+    end
     local note = H.activeOnlyNote and H.activeOnlyNote()
     if note then
         local warnOpt = menu:addOption("WARNING: " .. note)

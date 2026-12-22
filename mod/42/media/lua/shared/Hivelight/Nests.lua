@@ -27,8 +27,9 @@
 require "Hivelight/Core"
 require "Hivelight/Config"
 require "Hivelight/Bus"
+require "Hivelight/Hives"
 local H = Hivelight
-local Config, Bus = H.Config, H.Bus
+local Config, Bus, Hives = H.Config, H.Bus, H.Hives
 
 -- Other mods may refuse squares for instant moves (API.addPlaceFilter), e.g. a spawn chooser that deletes
 -- every zombie around a fresh arrival.
@@ -62,6 +63,7 @@ Nests.UNLOADED_ROOM_MS = 700    -- the same for a room whose squares are not loa
 local areas, areaCount = {}, 0
 local badRooms = {}             -- RoomDef id -> { untilMs, why = "blocked" | "unloaded" }
 local capacities = {}           -- RoomDef id -> zombies it holds
+local hiveCapacities = {}       -- the same with BigHives on, for the rooms of a big hive (false: not in one)
 Nests.stats = { listHits = 0, listMisses = 0, badRoomSkips = 0 }
 
 local function defsAround(x, y, r)
@@ -293,6 +295,20 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
         return nil
     end
 
+    local nearest = list[1].def
+    -- big hives (sandbox BigHives) count as WALK_BONUS tiles nearer
+    local bonus = {}
+    if Hives.enabled() then
+        local any = false
+        for _, e in ipairs(list) do
+            if Hives.info(e.def) and Hives.draws(e.def) then
+                any, bonus[e.def] = true, Hives.WALK_BONUS
+                e.d = math.max(0, math.sqrt(e.d) - Hives.WALK_BONUS) ^ 2
+            end
+        end
+        if any then table.sort(list, function(a, b) return a.d < b.d end) end
+    end
+
     local allowed = Config.get("BreakIn")
     local skipped = {}
     local open, breakin     -- best open building, best closed entrance to break
@@ -313,6 +329,7 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
                     if e.level <= allowed then
                         local score = math.sqrt((e.ox + 0.5 - x) ^ 2 + (e.oy + 0.5 - y) ^ 2)
                             + (e.level == 3 and Nests.DOOR_PENALTY or 0) + (e.level == 4 and Nests.BARRICADE_PENALTY or 0)
+                            - (bonus[def] or 0)
                         if not breakin or score < breakin.score then breakin = { def = def, e = e, score = score } end
                     end
                 end
@@ -361,7 +378,7 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
     if nestOnly then return nil end
 
     -- No open building: sleep against an outside wall (the nearest loaded one, else the nearest building's outline).
-    local def = list[1].def
+    local def = nearest
     local wx, wy = wallSpot(x, y)
     local how = "next to a wall"
     if not wx then
@@ -511,8 +528,22 @@ function Nests.roomSealed(room)
     return true
 end
 
+-- Zombies a room of a big hive holds (Hives.lua); nil for any other room, or with BigHives off.
+local function hiveCapacity(room, key)
+    if not Hives.enabled() then return nil end
+    local cap = hiveCapacities[key]
+    if cap == nil then
+        local def = room:getBuilding()
+        cap = def and Hives.info(def) and math.max(1, math.floor((room:getArea() or 0) / Hives.TILES_PER_ZOMBIE)) or false
+        hiveCapacities[key] = cap
+    end
+    return cap or nil
+end
+
 function Nests.roomCapacity(room)
     local key = room:getIDString()
+    local hive = hiveCapacity(room, key)
+    if hive then return hive end
     local cap = capacities[key]
     if not cap then
         cap = math.max(1, math.floor((room:getArea() or 0) / Nests.TILES_PER_ZOMBIE))
@@ -713,6 +744,90 @@ local function roomsFor(def, x, y)
     return order
 end
 
+-- Big hives (Hives.lua): a free square nobody sees in a hive near (x, y), up to the hive's norm. Any room of
+-- it, not the ones nearest to the zombie: a crowd drawn from one side spreads over the whole building.
+-- Returns x, y, z, def, room name, square; or nil.
+local hiveRooms = {}            -- building id -> { { room, key, name, x, y, z } }
+local hiveBusy = {}             -- building id -> until (ms): no room found in it a moment ago
+local function roomsOfHive(def)
+    local key = defKey(def)
+    local list = hiveRooms[key]
+    if not list then
+        list = {}
+        local rooms = def:getRooms()
+        for i = 0, rooms:size() - 1 do
+            local room = rooms:get(i)
+            local rects = room:getRects()
+            local r = rects and rects:size() > 0 and rects:get(0)
+            if r then
+                list[#list + 1] = { room = room, key = room:getIDString(), name = tostring(room:getName()),
+                    x = r:getX(), y = r:getY(), z = room:getZ() }
+            end
+        end
+        hiveRooms[key] = list
+    end
+    return list
+end
+
+local function hiveSpot(x, y, ok)
+    if not Hives.enabled() or ZombRand(100) >= Hives.SHARE then return nil end
+    local now = getTimestampMs()
+    for _, h in ipairs(Hives.near(x, y)) do
+        local def = h.def
+        local hkey = defKey(def)
+        if now < (hiveBusy[hkey] or 0) then
+            -- full, not loaded or in sight a moment ago
+        elseif not Hives.draws(def) or not Bus.allow("NestFilter", def) then
+            Hives.stats.quiet = Hives.stats.quiet + 1
+            hiveBusy[hkey] = now + Hives.FULL_MS
+        else
+            local counts, rooms, cell = roomCounts(), roomsOfHive(def), getCell()
+            local n, looks = #rooms, 0
+            local start = n > 0 and ZombRand(n) or 0
+            for k = 0, n - 1 do
+                if looks >= Nests.PLACE_ROOMS then break end
+                local e = rooms[(start + k) % n + 1]
+                local bad = badRooms[e.key]
+                -- a room not loaded or with no way in costs no look: at the edge of the loaded area most of a
+                -- prison is not loaded, the few rooms that are must be found
+                if (counts[e.key] or 0) < Nests.roomCapacity(e.room) and not (bad and now < bad.untilMs)
+                    and cell:getGridSquare(e.x, e.y, e.z) then
+                    local sealed = Nests.roomSealed(e.room)
+                    if not sealed then
+                        looks = looks + 1
+                        local sq, why = freeSquareIn(e.room)
+                        if not sq then
+                            local blocked = why == "blocked"
+                            badRooms[e.key] = { untilMs = now + (blocked and Nests.BAD_ROOM_MS or Nests.UNLOADED_ROOM_MS),
+                                why = blocked and "blocked" or "unloaded" }
+                        elseif sealed == false and ok(sq) and placeAllowed(sq) then
+                            counts[e.key] = (counts[e.key] or 0) + 1
+                            Hives.stats.placed = Hives.stats.placed + 1
+                            return sq:getX(), sq:getY(), sq:getZ(), def, string.format("%s (big hive: %s, %.0f tiles away)", e.name, h.kind, h.d), sq
+                        end
+                    end
+                end
+            end
+            Hives.stats.full = Hives.stats.full + 1
+            hiveBusy[hkey] = now + Hives.FULL_MS
+        end
+    end
+    return nil
+end
+
+-- Zombies in the loaded rooms of a hive, its norm (all rooms with a way in, as far as known), rooms not loaded.
+function Nests.hiveCount(def)
+    local counts, cell = roomCounts(), getCell()
+    local inside, norm, unloaded = 0, 0, 0
+    for _, e in ipairs(roomsOfHive(def)) do
+        inside = inside + (counts[e.key] or 0)
+        local c = sealedRooms[e.key]
+        if not c or c.open then norm = norm + Nests.roomCapacity(e.room) end
+        if not cell:getGridSquare(e.x, e.y, e.z) then unloaded = unloaded + 1 end
+    end
+    return inside, norm, unloaded
+end
+
 local roomSpotIn
 -- Returns x, y, z, BuildingDef (nil for a provided spot outside buildings), name, square, provider owner.
 -- mayPack: the caller allows packing (OVERFILL passed, tiles shared) when every loaded room is taken
@@ -754,6 +869,9 @@ function Nests.roomSpot(x, y, ok, z, mayPack)
         end
         packedAreas[akey] = nil
     end
+    -- a big hive draws its share first (sandbox BigHives)
+    tx, ty, tz, def, name, sq = hiveSpot(x, y, ok)
+    if tx then return tx, ty, tz, def, name, sq end
     tx, ty, tz, def, name, sq = roomSpotIn(x, y, ok, Nests.PLACE_RADIUS)
     if tx then return tx, ty, tz, def, name, sq end
     local text = "within " .. Nests.PLACE_RADIUS .. ": " .. tostring(ty)
@@ -825,8 +943,9 @@ roomSpotIn = function(x, y, ok, r, first, packed)
     local now = getTimestampMs()
     local tried, unloaded, blocked, full, seen, refused, sealed = 0, 0, 0, 0, 0, 0, 0
     for pass = 1, 2 do
-        local limit = pass == 1 and 1 or (packed and math.huge or Nests.OVERFILL)
         for i = first, last do
+            -- a big hive holds more per room, so it is overfilled less: as crowded as any house at most
+            local limit = pass == 1 and 1 or (packed and math.huge or Hives.is(list[i].def) and Hives.OVERFILL or Nests.OVERFILL)
             local order = roomsFor(list[i].def, x, y)
             -- only a look at a free square counts against PLACE_ROOMS: full rooms and rooms known to be
             -- not loaded are skipped for free, so a big building offers its nearest rooms with space

@@ -154,6 +154,14 @@ option Hivelight.WeatherAsNight
     valueTranslation = Hivelight_WeatherAsNight,
 }
 
+option Hivelight.BigHives
+{
+    type = boolean,
+    default = false,
+    page = Hivelight,
+    translation = Hivelight_BigHives,
+}
+
 option Hivelight.Hibernate
 {
     type = boolean,

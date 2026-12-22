@@ -45,6 +45,8 @@
     "Sandbox_Hivelight_WeatherAsNight_option2": "Heavy rain and snow",
     "Sandbox_Hivelight_WeatherAsNight_option3": "Thick fog",
     "Sandbox_Hivelight_WeatherAsNight_option4": "Rain, snow and fog",
+    "Sandbox_Hivelight_BigHives": "Big hives",
+    "Sandbox_Hivelight_BigHives_tooltip": "Hospitals, prisons, police stations and malls hold half as many sleepers again and draw them from up to 120 tiles around: by day the houses near are emptier and the big building is dangerous, at dusk a crowd comes out of it. Nobody is drawn into a building you live in, nor into a cleared one for 36 game hours after you were last there.",
     "Sandbox_Hivelight_Hibernate": "Reserve for zombies with nowhere to sleep",
     "Sandbox_Hivelight_Hibernate_tooltip": "By day, a zombie no player sees and with no free room near to sleep in (every room near is full, open country, the edge of the loaded area) leaves the world into a reserve. Everything about it is remembered: its spot, look, clothes with their blood and holes, a weapon stuck in it, keys and other things it drops at death. At dusk the same zombie comes back on the same spot, when that place is loaded and nobody sees it. The reserve is kept only by this mod: if you remove the mod by day, the zombies in the reserve are lost (remove it at night, or better start a new save without it). Off: such zombies sleep on the street, rooms get crowded.",
     "Sandbox_Hivelight_DebugLog": "Debug log",

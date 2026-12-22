@@ -3,7 +3,7 @@
 --   more:   a room of a hive takes one zombie per TILES_PER_ZOMBIE tiles (other rooms: Nests.TILES_PER_ZOMBIE);
 --           the overfill limit is lowered to match, so at its fullest a hive is as crowded as any full house
 --   afar:   a zombie nobody sees, put into a nest within RADIUS tiles of a hive, goes to the hive with
---           SHARE percent (Nests.roomSpot), up to the hive's norm, never into its overfill
+--           SHARE percent (Nests.roomSpot), up to the hive's norm or MAX_DRAWN, never into its overfill
 --   on foot: zombies in sight at dawn walk up to WALK_BONUS tiles further to reach one (Nests.planFor)
 -- Nobody is drawn into the player's base, nor into a hive with zombies killed in it less than
 -- Refill.AFTER_HOURS after a player was last there (Refill.quiet): clearing a hospital must be worth it.
@@ -23,6 +23,8 @@ local Hives = {
     SHARE = 50,
     TILES_PER_ZOMBIE = 4,
     OVERFILL = 2,
+    MAX_DRAWN = 400,            -- a hive with this many in its loaded rooms draws nobody more (the big prison's norm is 7400)
+    COUNT_MS = 1000,            -- they are counted again this often
     WALK_BONUS = 15,
     FULL_MS = 3000,             -- a hive with no room found is not asked again this long
     MIN_AREA = { prison = 300, hospital = 300, police = 200, mall = 1500 },   -- floor tiles, all floors
@@ -31,14 +33,24 @@ local Hives = {
     LOG_AREA = 1500,            -- a building this large that is no hive is logged
     AREA = 16,                  -- hives near are cached per block of the map, like Nests.AREA
     CACHE_MAX = 400,
-    stats = { placed = 0, full = 0, quiet = 0 },
+    stats = { placed = 0, full = 0, quiet = 0, enough = 0 },
 }
 H.Hives = Hives
 
-local PRISON = { prisoncells = true }
+-- A police station has prisoncells too (Rosewood, test 2026-12-22), and a prison has a policeoffice: rooms only
+-- one of them has decide, cells alone count as a prison.
+local PRISON = { prisonlaundry = true, prisonlocker = true, prisonstorage = true, prisonerbelongings = true }
+local CELLS = { prisoncells = true }
 local HOSPITAL = { hospitalroom = true }
-local POLICE = { policestorage = true, cells = true }
+local POLICE = { policestorage = true, policelocker = true, policegunstorage = true, policearchive = true,
+    policegarage = true, policeoutfitstorage = true, policeswat = true, cells = true }
 local BIG_SHOP = { gigamart = true, departmentstore = true }
+-- Shops by name: RoomDef:isShop() is false for every room (the game's room tables never set it). Any "...store"
+-- is a shop, and these.
+local SHOP = { gigamart = true, grocery = true, pharmacy = true, carsupply = true, movierental = true, pawnshop = true,
+    kitchenwares = true, camping = true, hunting = true, outdoorsupply = true, armysurplus = true, walletshop = true,
+    plazastore1 = true, weddingstoredress = true, weddingstoresuit = true }
+local function isShop(name) return SHOP[name] == true or string.sub(name, -5) == "store" end
 
 function Hives.enabled() return Config.get("BigHives") == true end
 
@@ -48,7 +60,7 @@ local known = {}
 local function classify(def)
     local rooms = def:getRooms()
     local n = rooms and rooms:size() or 0
-    local area, shops, shopKinds, bigShop, has = 0, {}, 0, false, {}
+    local area, shopKinds, bigShop, has = 0, 0, false, {}
     local names, nameCount = {}, 0
     for i = 0, n - 1 do
         local room = rooms:get(i)
@@ -57,16 +69,18 @@ local function classify(def)
         if not names[name] then
             names[name], nameCount = true, nameCount + 1
             if PRISON[name] then has.prison = true end
+            if CELLS[name] then has.cells = true end
             if HOSPITAL[name] then has.hospital = true end
             if POLICE[name] then has.police = true end
             if BIG_SHOP[name] then bigShop = true end
-            if not shops[name] and room:isShop() then shops[name], shopKinds = true, shopKinds + 1 end
+            if isShop(name) then shopKinds = shopKinds + 1 end
         end
     end
     local kind
     for _, k in ipairs({ "prison", "hospital", "police" }) do
         if not kind and has[k] and area >= Hives.MIN_AREA[k] then kind = k end
     end
+    if not kind and has.cells and not has.police and area >= Hives.MIN_AREA.prison then kind = "prison" end
     if not kind and ((bigShop and area >= Hives.BIG_SHOP_AREA)
         or (shopKinds >= Hives.MALL_SHOPS and area >= Hives.MIN_AREA.mall)) then kind = "mall" end
     if H.Log.verbose() and (kind or area >= Hives.LOG_AREA) then
@@ -152,8 +166,9 @@ function Hives.text(x, y)
             h.d, inside, norm, unloaded > 0 and string.format(", %d rooms not loaded", unloaded) or "",
             Hives.draws(h.def) and "" or ", draws nobody (the player's base, or cleared lately)")
     end
-    return string.format("big hives within %d tiles: %s | drawn in so far %d, found full %d, passed over as cleared or a base %d",
-        Hives.RADIUS, #parts > 0 and table.concat(parts, "; ") or "none", Hives.stats.placed, Hives.stats.full, Hives.stats.quiet)
+    return string.format("big hives within %d tiles: %s | drawn in so far %d, found full %d, passed over as cleared or a base %d, as holding %d already %d",
+        Hives.RADIUS, #parts > 0 and table.concat(parts, "; ") or "none", Hives.stats.placed, Hives.stats.full, Hives.stats.quiet,
+        Hives.MAX_DRAWN, Hives.stats.enough)
 end
 
 return Hives

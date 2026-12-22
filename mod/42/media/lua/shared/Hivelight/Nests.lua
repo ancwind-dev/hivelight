@@ -769,6 +769,19 @@ local function roomsOfHive(def)
     return list
 end
 
+-- Zombies in the loaded rooms of a hive, counted anew every COUNT_MS (a prison has 478 rooms).
+local hiveInside = {}           -- building id -> { n, at }
+local function insideHive(def, hkey, counts, now)
+    local c = hiveInside[hkey]
+    if not c or now - c.at >= Hives.COUNT_MS then
+        local n = 0
+        for _, e in ipairs(roomsOfHive(def)) do n = n + (counts[e.key] or 0) end
+        c = { n = n, at = now }
+        hiveInside[hkey] = c
+    end
+    return c
+end
+
 local function hiveSpot(x, y, ok)
     if not Hives.enabled() or ZombRand(100) >= Hives.SHARE then return nil end
     local now = getTimestampMs()
@@ -779,6 +792,9 @@ local function hiveSpot(x, y, ok)
             -- full, not loaded or in sight a moment ago
         elseif not Hives.draws(def) or not Bus.allow("NestFilter", def) then
             Hives.stats.quiet = Hives.stats.quiet + 1
+            hiveBusy[hkey] = now + Hives.FULL_MS
+        elseif insideHive(def, hkey, roomCounts(), now).n >= Hives.MAX_DRAWN then
+            Hives.stats.enough = Hives.stats.enough + 1
             hiveBusy[hkey] = now + Hives.FULL_MS
         else
             local counts, rooms, cell = roomCounts(), roomsOfHive(def), getCell()
@@ -802,6 +818,7 @@ local function hiveSpot(x, y, ok)
                                 why = blocked and "blocked" or "unloaded" }
                         elseif sealed == false and ok(sq) and placeAllowed(sq) then
                             counts[e.key] = (counts[e.key] or 0) + 1
+                            hiveInside[hkey].n = hiveInside[hkey].n + 1
                             Hives.stats.placed = Hives.stats.placed + 1
                             return sq:getX(), sq:getY(), sq:getZ(), def, string.format("%s (big hive: %s, %.0f tiles away)", e.name, h.kind, h.d), sq
                         end

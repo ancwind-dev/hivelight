@@ -133,5 +133,6 @@
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
     "IGUI_Hivelight_Check_95option": "1. Sandbox options, Hivelight, \"Break into closed buildings\": choose \"Everything, barricades too\".",
     "IGUI_Hivelight_Check_95tests": "2. By day stand next to a house with sleeping zombies. The self-tests tab, the button for all three: sleep, waking, nest. Result: passed.",
-    "IGUI_Hivelight_Check_95boards": "3. Live through the night. At dawn, without fast-forward, stand 15-20 tiles from boarded-up houses: zombies in the street hit the boards and do not give up."
+    "IGUI_Hivelight_Check_95boards": "3. Live through the night. At dawn, without fast-forward, stand 15-20 tiles from boarded-up houses: zombies in the street hit the boards and do not give up.",
+    "IGUI_Hivelight_Check_95screams": "4. In a separate game, after the first three: turn on the mod SMB They SEE You. By day stand 5 minutes 15-20 tiles from houses with sleeping zombies: nobody screams inside."
 }

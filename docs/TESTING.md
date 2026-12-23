@@ -15,8 +15,9 @@
 1. Настройки песочницы, Hivelight, «Взлом закрытых зданий»: «Всё, и баррикады тоже». Новое значение по умолчанию действует только в новых играх без своего пресета: в сохранениях и пресетах записано старое.
 2. Днём встать рядом с домом, где спят зомби. «Самотесты», «Все три: сон, пробуждение, гнездо»: «прошёл».
 3. Прожить ночь. На рассвете без ускорения встать в 15–20 клетках от заколоченных домов: зомби на улице бьют доски и не бросают.
+4. Отдельной игрой, после первых трёх: включить мод SMB They SEE You. Днём постоять 5 минут в 15–20 клетках от домов, где спят зомби: из домов никто не кричит.
 
-В логе: `BREAK IN ... (barricaded)`, `is BREAKING the way in ... (barricaded)`, `GOT THROUGH the barricade after N s`, счётчики `started on a barricade` и `got through a barricade`. От круга 94: `42 big hives (hospital 3, mall 18, police 14, prison 7)` (карта без модов, «Большие ульи» включены), самотесты 8/8, `ASLEEP OUTDOORS` 0, в сводке может быть `fake dead of the game`.
+В логе: `BREAK IN ... (barricaded)`, `is BREAKING the way in ... (barricaded)`, `GOT THROUGH the barricade after N s`, счётчики `started on a barricade` и `got through a barricade`. Для пункта 4: `enabled: SMBTheySeeYou`, `sleeping sprinters do not scream`, раз в 10 игровых минут `sleeping sprinters kept quiet, N checks`; в `console.txt` строки `[SMB They SEE You]` без ошибок. От круга 94: `42 big hives (hospital 3, mall 18, police 14, prison 7)` (карта без модов, «Большие ульи» включены), самотесты 8/8, `ASLEEP OUTDOORS` 0, в сводке может быть `fake dead of the game`.
 
 ## Потом, следующими кругами
 

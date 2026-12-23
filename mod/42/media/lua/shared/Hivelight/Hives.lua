@@ -42,8 +42,12 @@ H.Hives = Hives
 local PRISON = { prisonlaundry = true, prisonlocker = true, prisonstorage = true, prisonerbelongings = true }
 local CELLS = { prisoncells = true }
 local HOSPITAL = { hospitalroom = true }
-local POLICE = { policestorage = true, policelocker = true, policegunstorage = true, policearchive = true,
+-- A house with a gun room has a policegunstorage as well (7768,11913): alone it counts only where nobody lives.
+local POLICE = { policestorage = true, policelocker = true, policearchive = true,
     policegarage = true, policeoutfitstorage = true, policeswat = true, cells = true }
+-- Buildings that look like a hive by single rooms and are none (the whole map looked through, 2026-12-23):
+-- the airport has cells and shops, a warehouse has rooms named after the shops its goods are for.
+local NEVER = { baggageroom = true, baggagesearch = true, factorystorage = true }
 local BIG_SHOP = { gigamart = true, departmentstore = true }
 -- Shops by name: RoomDef:isShop() is false for every room (the game's room tables never set it). Any "...store"
 -- is a shop, and these.
@@ -72,10 +76,12 @@ local function classify(def)
             if CELLS[name] then has.cells = true end
             if HOSPITAL[name] then has.hospital = true end
             if POLICE[name] then has.police = true end
+            if NEVER[name] then has.never = true end
             if BIG_SHOP[name] then bigShop = true end
             if isShop(name) then shopKinds = shopKinds + 1 end
         end
     end
+    if names.policegunstorage and not names.livingroom then has.police = true end
     local kind
     for _, k in ipairs({ "prison", "hospital", "police" }) do
         if not kind and has[k] and area >= Hives.MIN_AREA[k] then kind = k end
@@ -83,6 +89,7 @@ local function classify(def)
     if not kind and has.cells and not has.police and area >= Hives.MIN_AREA.prison then kind = "prison" end
     if not kind and ((bigShop and area >= Hives.BIG_SHOP_AREA)
         or (shopKinds >= Hives.MALL_SHOPS and area >= Hives.MIN_AREA.mall)) then kind = "mall" end
+    if has.never then kind = nil end
     if H.Log.verbose() and (kind or area >= Hives.LOG_AREA) then
         local list = {}
         for name in pairs(names) do list[#list + 1] = name end

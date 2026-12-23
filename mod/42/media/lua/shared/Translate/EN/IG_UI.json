@@ -131,7 +131,5 @@
     "IGUI_Hivelight_MapRefillOff": "Refill is off in the sandbox",
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
-    "IGUI_Hivelight_Check_92open": "1. Open the Knox County map (key M). Bottom left: the box \"Hivelight: debug\", on the map violet buildings: big hives.",
-    "IGUI_Hivelight_Check_92hover": "2. Zoom in and point at a violet building. A hint shows what it is and how many are inside.",
-    "IGUI_Hivelight_Check_92clear": "3. Kill two or three zombies inside any house and open the map again. That house is green, the hint tells how many were killed."
+    "IGUI_Hivelight_Check_93count": "1. Open the Knox County map (key M). The box at the bottom left says \"Big hives: 42\"."
 }

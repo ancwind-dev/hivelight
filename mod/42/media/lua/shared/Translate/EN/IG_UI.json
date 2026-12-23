@@ -100,7 +100,6 @@
     "IGUI_Hivelight_CheckBad": "Wrong",
     "IGUI_Hivelight_Mark": "Something is strange here: mark it in the log",
     "IGUI_Hivelight_Check_hivebase": "Sleep in the police station, leave for 30 real minutes, come back by day: no crowd inside.",
-    "IGUI_Hivelight_Check_cleared": "Kill some zombies in the station and stay near until morning: it is not packed again.",
     "IGUI_Hivelight_RowWarning": "Warning",
     "IGUI_Hivelight_RowNext": "What is next",
     "IGUI_Hivelight_NextForced": "nothing until you press \"Follow the clock again\".",
@@ -112,7 +111,7 @@
     "IGUI_Hivelight_NextDay": "zombies are going home, day in %1 min.",
     "IGUI_Hivelight_NextDusk": "it has cleared, but dusk is near: zombies stay out.",
     "IGUI_Hivelight_NextClock": "everything follows the clock.",
-    "IGUI_Hivelight_Check_89home": "1. The tab with time and weather: force the night, wait for zombies in the street, then the day. Once they lie down, nobody sleeps outside at doors and walls. Then follow the clock again.",
-    "IGUI_Hivelight_Check_89mall": "2. By day go to the big store in the north of Rosewood (8000,11265). The state tab: the nearest hive is a mall.",
-    "IGUI_Hivelight_Check_89wander": "3. Stay there for 1 or 2 game hours and go back where you came from. By day some zombies still roam the street."
+    "IGUI_Hivelight_Check_90street": "1. By day run from the start to the police station (8070,11740). On the way you meet a few roaming zombies in every street, not only near the start.",
+    "IGUI_Hivelight_Check_90back": "2. Go back to the start on the same day. Some still roam there too.",
+    "IGUI_Hivelight_Check_90station": "3. The station again: kill about ten zombies inside and stay near until the next morning. In the morning it is not packed again."
 }

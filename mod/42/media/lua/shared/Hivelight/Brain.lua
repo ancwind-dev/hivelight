@@ -484,7 +484,7 @@ end
 
 -- DaytimeWanderers (2026-12-17, the author: a few awake by day keep the day from being safe): a share of
 -- the zombies awake at dawn does not go to sleep that day and roams as at night (state "wander"). Rolled
--- once per zombie per calendar day (steadyRoll), like StayInsideAtNight; sleepers are never chosen
+-- once per zombie per calendar day (steadyRoll), like StayInsideAtNight; sleepers in nests are never chosen
 -- (no waking anyone). At dusk a wanderer is a night roamer like the rest.
 -- Street only (test 77): one chosen inside a closed shop heard the player run past and thumped the door
 -- from inside, "a zombie behind walls and doors woke up". Indoors it sleeps like the rest, and a wanderer
@@ -494,10 +494,16 @@ local function dayKey()
     return gt:getYear() * 400 + gt:getMonth() * 32 + gt:getDay()
 end
 
+-- Test 89: wanderers were only found around the start: 61, then none after 40 minutes of walking about. A
+-- zombie loaded on the street mostly comes in an object of an unloaded sleeper, whose sleep flag the game
+-- does not clear (IsoZombie.resetForReuse), and was taken for a sleeper. Such a newcomer (d.streetKey, the
+-- day it was loaded) is rolled too, and gets up only where nobody sees it or before it is shown.
 local function wandersToday(zombie, d)
     local percent = Config.get("DaytimeWanderers") or 0
-    if percent <= 0 or zombie:isUseless() or indoors(zombie) then return false end
+    if percent <= 0 or indoors(zombie) then return false end
     local key = dayKey()
+    if zombie:isUseless() and not (d.streetKey == key
+        and (hiddenAt[zombie] or H.unwatched(zombie:getCurrentSquare()))) then return false end
     if d.wanderKey ~= key then
         d.wanderKey, d.wanders = key, steadyRoll(zombie, key, 11) < percent
         if d.wanders then count("wanders today (DaytimeWanderers)") end
@@ -711,6 +717,7 @@ function Brain.thinkOne(zombie, d, phase, now)
             d.state, d.sleepReason, d.sleptAt = "sleep", "adopted: asleep indoors when loaded", now
             count("adopted asleep indoors")
         else
+            d.streetKey = dayKey()
             count("adopted asleep outdoors")
         end
         if H.Log.verbose() then

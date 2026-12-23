@@ -47,6 +47,17 @@ function Weather.isBad()
     return ModData.exists("Hivelight_Weather") and store().bad == true
 end
 
+-- What the weather is about to do, for the debug panel: "bad" (zombies come out) or "clear" (they go back)
+-- and the game minutes left; "dusk": it is clear, but they stay out as the dusk is near. nil: nothing, or
+-- an MP client (the server decides).
+function Weather.waiting()
+    if not pending or Weather.mode() == OFF then return nil end
+    local bad = Weather.isBad()
+    if bad and Phase.now() == Phase.DAY and Phase.hoursToDusk() < Config.get("TransitionMinutes") / 60 + 1 then return "dusk" end
+    local left = (bad and Weather.OFF_HOURS or Weather.ON_HOURS) - (getGameTime():getWorldAgeHours() - pending)
+    return bad and "clear" or "bad", math.max(0, left * 60)
+end
+
 local function flip(s, bad, clock, now, tr, why)
     pending = nil
     s.bad = bad

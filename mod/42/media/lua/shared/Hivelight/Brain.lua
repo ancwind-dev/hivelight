@@ -595,8 +595,10 @@ local function toNest(zombie, d, phase, now)
     end
     -- Made real by the game awake, in sight, by day (popman spawns 30-35 tiles away): asleep where it
     -- stands, moved once unseen. Test 43: two such zombies walked 34 tiles in front of the player to the
-    -- house next to them ("nest 1/2" on screen). Zombies already placed once (woken ones) still walk home.
-    if phase == Phase.DAY and not d.placeDone and instantAllowed(d, now) then
+    -- house next to them ("nest 1/2" on screen). Zombies already placed once (woken ones) still walk home,
+    -- and so do night roamers: a day that comes without a dawn (forced, or TransitionMinutes 0) put 26 of
+    -- them to sleep standing in the road (test 85).
+    if phase == Phase.DAY and not d.placeDone and d.state ~= "roam" and instantAllowed(d, now) then
         zombie:setUseless(true)
         Zombies.stopMoving(zombie)
         d.adopted, d.waitAsleep = true, true

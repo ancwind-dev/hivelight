@@ -122,7 +122,28 @@ local function phaseRow()
     local text = T("Phase_" .. tostring(State.get()))
     if State.forced then text = text .. " (" .. T("Forced") .. ")"
     elseif H.Weather and H.Weather.isBad() then text = text .. " (" .. T("ByWeather") .. ")" end
-    return { T("RowPhase"), text }
+    return { T("RowPhase"), text, State.forced and WAIT or nil }
+end
+
+-- What happens next and when: a tester should not have to count game minutes, or guess why nothing happens.
+local function nextRow()
+    local function row(key, minutes, color)
+        return { T("RowNext"), T(key, minutes and string.format("%.0f", math.ceil(minutes))), color }
+    end
+    if State.forced then return row("NextForced", nil, WAIT) end
+    if Phase.endless() then return row("NextEndless") end
+    local w = Phase.weather
+    if w then
+        return row(w.phase == Phase.DUSK and "NextNight" or "NextDay",
+            (1 - Phase.progress(w.phase)) * Config.get("TransitionMinutes"))
+    end
+    local what, minutes = H.Weather.waiting()
+    local clock = Phase.now()
+    if what == "dusk" then return row("NextDusk") end
+    if what == "bad" and clock == Phase.DAY then return row("NextOut", minutes) end
+    if what == "clear" and clock == Phase.DAY then return row("NextHome", minutes) end
+    if H.Weather.isBad() and not Phase.isNightLike(clock) then return row("NextStorm") end
+    return row("NextClock")
 end
 
 local function timeRow()
@@ -213,7 +234,7 @@ end
 local function tabs()
     local sp = not isClient()
     local time = {
-        { "rows", function() return { phaseRow(), timeRow(), weatherRow() } end, 4 },
+        { "rows", function() return { phaseRow(), nextRow(), timeRow(), weatherRow() } end, 6 },
         { "head", "HeadPhase" },
         { "buttons", { "Phase_dawn", Debug.force, Phase.DAWN }, { "Phase_day", Debug.force, Phase.DAY },
             { "Phase_dusk", Debug.force, Phase.DUSK }, { "Phase_night", Debug.force, Phase.NIGHT } },

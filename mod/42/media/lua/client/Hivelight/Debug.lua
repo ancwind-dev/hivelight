@@ -94,8 +94,14 @@ end
 
 -- Weather (SP): the game's own climate override, as its climate panel sets it, so the rain or fog is also
 -- seen. nil: the game decides again.
+-- A phase forced from the panel is let go: it is stronger than the weather, so the weather did nothing and
+-- the tester saw a night that would not end (test 85).
 function Debug.weather(rain, fog)
     H.info("menu", "clicked: weather rain " .. tostring(rain) .. ", fog " .. tostring(fog))
+    if State.forced and State.forcedBy == "debug menu" then
+        H.info("menu", "the forced phase " .. tostring(State.forced) .. " is let go, so that the weather can act")
+        H.API.forcePhase("debug menu", nil)
+    end
     local cm = getClimateManager()
     for id, v in pairs({ [3] = rain or -1, [5] = fog or -1 }) do    -- ClimateManager.FLOAT_PRECIPITATION_INTENSITY, FLOAT_FOG_INTENSITY
         local f = cm:getClimateFloat(id)

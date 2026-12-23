@@ -357,7 +357,7 @@ local function label(z, now)
     if not H.Brain.isManaged(z) then return "not ours", "other" end
     if z:getTarget() then return "CHASE", "chasing" end
     if z:isUseless() then
-        return Zombies.isLying(z) and "zzz (lies)" or Zombies.isSitting(z) and "zzz (sits)" or "zzz", "asleep"
+        return Zombies.isSitting(z) and "zzz (sits)" or "zzz", "asleep"
     end
     local h = Zombies.homing[z]
     if h then

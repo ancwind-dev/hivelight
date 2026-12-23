@@ -102,10 +102,19 @@ function Brain.isManaged(zombie)
     if zombie:isReanimatedPlayer() then return false end   -- dead players stay vanilla
     if draggedBody(zombie) then return false end
     -- the game's own fake dead (a "corpse" that rises when a player comes close, sandbox DisableFakeDead):
-    -- left as the game made it; once it rises it is an awake zombie like any other. Ours lie fake dead
-    -- too, but asleep (Zombies.isLying).
-    if zombie:isFakeDead() and not Zombies.isLying(zombie) then return false end
+    -- left as the game made it; once it rises it is an awake zombie like any other.
+    if zombie:isFakeDead() then return false end
     return Bus.allow("ZombieFilter", zombie)
+end
+
+-- A fake dead of the game made in the object of an unloaded sleeper keeps its sleep flag (as newcomers on
+-- the street do, see wandersToday): it would lie there for good, whoever comes close. Without the flag it
+-- is the game's again. The same for a lying sleeper from a save of the 0.7.0 test builds.
+local function freeFakeDead(zombie)
+    if not zombie:isUseless() or not zombie:isFakeDead() or zombie:isDead() or draggedBody(zombie)
+        or not Bus.allow("ZombieFilter", zombie) then return end
+    zombie:setUseless(false)
+    Brain.count("fake dead of the game: leftover sleep flag taken off")
 end
 
 local function count(key)
@@ -245,11 +254,6 @@ end
 -- floor or on the road at night (test 13: 140 moves of sitting zombies). true = wait (standing up),
 -- false = go on (it stands, or it would not get up: then it is moved as it is).
 local function standUpFirst(zombie, d, now)
-    -- lying (an old save): moved as it is, it gets up where it is moved to
-    if Zombies.isLying(zombie) then
-        d.standUntil = nil
-        return false
-    end
     if not Zombies.isSitting(zombie) then
         d.standUntil = nil
         return false
@@ -399,12 +403,8 @@ end
 -- walks to an open building if one is near.
 -- Every player who can see this zombie drives past in a car, fast, and it is not close: a sleeper standing
 -- on the road vanishing at that distance goes unnoticed, a crowd of them standing there does not (test 31).
--- Never a sleeper lying on the ground: it looks like a corpse, and a corpse vanishing from the road in
--- front of the car is noticed (test 51: 101 of 136 moved while driving past were lying, 20-45 tiles off,
--- the tester saw them "vanish right there").
 local function drivingPast(zombie, minTiles)
     minTiles = minTiles or Brain.DRIVE_PAST_TILES
-    if Zombies.isLying(zombie) then return false end
     local any = false
     for _, p in ipairs(H.players()) do
         local dist = math.sqrt((p:getX() - zombie:getX()) ^ 2 + (p:getY() - zombie:getY()) ^ 2)
@@ -799,6 +799,8 @@ local function releaseSlice(list, n)
         if (zombie:isUseless() or Zombies.homing[zombie]) and Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
             Zombies.release(zombie, "Hivelight turned off in sandbox options")
             count("woken: Hivelight turned off")
+        elseif Zombies.isOwnedHere(zombie) then
+            freeFakeDead(zombie)
         end
     end
 end
@@ -1153,8 +1155,9 @@ local function onTick()
         if Brain.cursor >= n then Brain.cursor = 0 end
         local zombie = list:get(Brain.cursor)
         Brain.cursor = Brain.cursor + 1
-        if Zombies.isOwnedHere(zombie) and Brain.isManaged(zombie) then
-            H.try("Brain.think", Brain.think, zombie, phase)
+        if Zombies.isOwnedHere(zombie) then
+            if Brain.isManaged(zombie) then H.try("Brain.think", Brain.think, zombie, phase)
+            else freeFakeDead(zombie) end
         end
         -- the regular slice keeps the normal budget: a burst is for newcomers only
         if getTimestampMs() - start >= Brain.BUDGET_MS then

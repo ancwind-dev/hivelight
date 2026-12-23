@@ -77,21 +77,6 @@ function Zombies.isSitting(zombie)
     return st ~= nil and string.find(tostring(st), "Sitting") ~= nil
 end
 
--- Lying sleepers (sandbox LieOutdoors in 0.7.0 test builds, removed 2026-12-13, never released): a save
--- from then can still hold one, fake dead and asleep. The game's own fake dead are never asleep, so this
--- tells ours apart. It gets up the way a knocked-down zombie does: fake dead cleared -> "onground" -> it
--- stands up 1-3 s later (fine in sight).
-function Zombies.isLying(zombie)
-    return zombie:isFakeDead() and zombie:isUseless()
-end
-
-function Zombies.getUp(zombie)
-    if not Zombies.isLying(zombie) then return end
-    zombie:setSitAgainstWall(false)
-    zombie:setFakeDead(false)
-    zombie:setOnFloor(true)
-end
-
 -- In the middle of something that must not be cut short: thumping, climbing, lunging, falling, getting up.
 -- Burning (put to sleep in a house it sets the house on fire, moved it carries the fire), held by a player
 -- or holding someone (B42 grapple). The grapple methods are checked once: older builds may lack them.
@@ -105,7 +90,6 @@ local function heldOrBurning(zombie)
 end
 
 function Zombies.isBusy(zombie)
-    if Zombies.isLying(zombie) then return false end     -- our sleeper lying on the street, not knocked down
     if heldOrBurning(zombie) then return true end
     local st = tostring(zombie:getCurrentStateName())
     -- not Thump: a thump lasts until the door breaks (test 13: zombie#496, back from the night, thumped an
@@ -355,7 +339,6 @@ function Zombies.wake(zombie, reason, trigger)
     local wasAsleep = zombie:isUseless()
     if Zombies.homing[zombie] then Zombies.storyEnd(zombie, "woken: " .. tostring(reason)) end
     Zombies.homing[zombie] = nil
-    Zombies.getUp(zombie)      -- first: lying is told by the sleep flag
     zombie:setUseless(false)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason = "awake", nil
@@ -381,7 +364,6 @@ end
 -- Night: stop controlling the zombie, it behaves like a vanilla zombie until the next day.
 function Zombies.release(zombie, why)
     Zombies.homing[zombie] = nil
-    Zombies.getUp(zombie)
     zombie:setUseless(false)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason = "roam", nil
@@ -401,15 +383,8 @@ end
 
 local function startLeg(zombie, h, why)
     local leg = h.plan.legs[h.leg]
-    local lying = Zombies.isLying(zombie)     -- (told by the sleep flag: get up before it is cleared)
-    if lying then Zombies.getUp(zombie) end
     zombie:setUseless(false)
     h.lastX, h.lastY, h.stuck = zombie:getX(), zombie:getY(), 0
-    if lying then
-        h.getUpUntil = getTimestampMs() + Zombies.GETUP_MS
-        Zombies.story(zombie, "lying, getting up")
-        return
-    end
     if Zombies.isSitting(zombie) then
         -- make it stand up first (the same call the game uses when a zombie turns to a sound)
         zombie:setTurnAlertedValues(leg.x, leg.y)
@@ -774,8 +749,6 @@ local function teleport(zombie, sq)
     zombie:setLastY(ty + 0.5)
     zombie:setCurrent(sq)
     zombie:setMovingSquareNow()
-    -- lying on the street (an old save): it gets up where it was moved to (nobody sees it), in 1-3 s
-    Zombies.getUp(zombie)
     return sq:getMovingObjects():contains(zombie)
 end
 

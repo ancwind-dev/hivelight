@@ -459,6 +459,9 @@ function Zombies.walkPlan(zombie, plan, why)
     }
     Zombies.homing[zombie] = h
     watch(zombie, "homing")
+    -- Still thumping from the night: a new path does not end that, it would thump on for THUMP_GIVEUP_MS
+    -- without a step and go to sleep in the street (test 87).
+    if string.find(tostring(zombie:getCurrentStateName()), "Thump") then Zombies.stopMoving(zombie) end
     startLeg(zombie, h, why)
 end
 
@@ -485,7 +488,8 @@ local function roomMissed(h)
 end
 
 -- The current leg failed (path lost or stuck) after all retries.
-local function legFailed(zombie, h, reason)
+-- thumped: it stood thumping something in its way (it is stopped by now)
+local function legFailed(zombie, h, reason, thumped)
     local leg = h.plan.legs[h.leg]
     H.info("homing", H.zid(zombie) .. " leg " .. h.leg .. " " .. leg.label .. " FAILED: " .. reason .. " | " .. H.describe(zombie))
     Zombies.story(zombie, "leg " .. h.leg .. " FAILED: " .. reason)
@@ -495,7 +499,7 @@ local function legFailed(zombie, h, reason)
     if entering and h.leg > 1 and Zombies.isIndoors(zombie) then
         roomMissed(h)
         Zombies.sleep(zombie, "arrived: inside, room tile unreachable")
-    elseif progress < Zombies.MIN_PROGRESS then
+    elseif progress < Zombies.MIN_PROGRESS and not (thumped and entering and h.replans < Zombies.MAX_REPLANS) then
         -- it never really moved: do not blame the entrance (that blocked it for everybody else)
         giveUp(zombie, h, string.format("the zombie does not move (%.1f tiles in total), state %s",
             progress, tostring(zombie:getCurrentStateName())))
@@ -504,7 +508,9 @@ local function legFailed(zombie, h, reason)
         -- Test 86: a zombie stuck in a jam at one house marked the only window of a garage 36 tiles away as
         -- blocked, for everybody. Far from the entrance: only this zombie looks elsewhere.
         local e = h.plan.entrance
-        if (zombie:getX() - e.x - 0.5) ^ 2 + (zombie:getY() - e.y - 0.5) ^ 2 <= Zombies.ENTRANCE_NEAR ^ 2 then
+        -- (nor when it never moved: test 87, two zombies thumping at a wall 0 tiles from their start)
+        if progress >= Zombies.MIN_PROGRESS
+            and (zombie:getX() - e.x - 0.5) ^ 2 + (zombie:getY() - e.y - 0.5) ^ 2 <= Zombies.ENTRANCE_NEAR ^ 2 then
             H.Nests.markBlocked(h.plan.def, e)
         else
             h.exclude[h.plan.def:getIDString()] = true
@@ -623,7 +629,7 @@ local function updateHoming()
                 if h.plan.kind == "exit" then
                     finished = Zombies.placeOutside(zombie, why, H.unwatched)
                 else
-                    finished = Zombies.placeInNest(zombie, why, H.unwatched)
+                    finished = Zombies.placeInNest(zombie, why, H.unwatched, nil, h.plan.room)
                 end
                 if finished and H.Brain then
                     H.Brain.count(H.fastForward() and "walk finished at once (fast-forward)" or "walk finished out of sight")
@@ -698,7 +704,7 @@ local function updateHoming()
                 if h.plan.kind == "exit" then
                     Zombies.release(zombie, "the way out is through a closed door: awake inside")
                 else
-                    legFailed(zombie, h, string.format("thumping a closed door for %.0f s", secs))
+                    legFailed(zombie, h, string.format("thumping a closed door for %.0f s", secs), true)
                 end
             elseif busy then
                 if string.find(stateName, "Thump") then h.thumpStart = h.thumpStart or now end
@@ -766,8 +772,16 @@ end
 
 -- Into a free room of a nearby building and asleep. ok(square) decides which rooms are out of sight.
 -- true if done; false, reason if no room (Nests.roomSpot says what it tried).
-function Zombies.placeInNest(zombie, why, ok, mayPack)
-    local tx, ty, tz, def, roomName, sq, provider = H.Nests.roomSpot(zombie:getX(), zombie:getY(), ok, zombie:getZ(), mayPack)
+-- room: try this one first (the room it was walking to). Test 87: all 9 zombies on their way down to a
+-- basement went out of sight inside the house and were moved to any room around, none to the basement.
+function Zombies.placeInNest(zombie, why, ok, mayPack, room)
+    local tx, ty, tz, def, roomName, sq, provider
+    if room then tx, ty, tz, def, roomName, sq = H.Nests.spotInRoom(room, ok) end
+    if tx then
+        if tz < 0 and H.Brain then H.Brain.count("finished its walk in a basement, unseen") end
+    else
+        tx, ty, tz, def, roomName, sq, provider = H.Nests.roomSpot(zombie:getX(), zombie:getY(), ok, zombie:getZ(), mayPack)
+    end
     if not tx then return false, ty end
     local fromX, fromY, fromZ = zombie:getX(), zombie:getY(), math.floor(zombie:getZ())
     local listed = teleport(zombie, sq)

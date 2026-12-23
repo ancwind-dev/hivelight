@@ -1156,6 +1156,20 @@ roomSpotIn = function(x, y, ok, r, first, packed)
         last - first + 1, tried, unloaded, blocked, full, seen, refused, sealed), #list
 end
 
+-- A free unseen square in this very room: the one a walk was heading for (Zombies.placeInNest). Returns the
+-- same as roomSpot; nil when it is overfilled, not loaded, in sight, sealed or a player's home by now.
+function Nests.spotInRoom(room, ok)
+    Nests.notePlayerHomes()
+    local def, key = room:getBuilding(), room:getIDString()
+    if not def or Nests.isPlayerHome(def) or not Bus.allow("NestFilter", def) then return nil end
+    local counts = roomCounts()
+    if (counts[key] or 0) >= Nests.roomCapacity(room) * (Hives.is(def) and Hives.OVERFILL or Nests.OVERFILL) then return nil end
+    local sq = freeSquareIn(room)
+    if not sq or Nests.roomSealed(room) or not ok(sq) or not placeAllowed(sq) then return nil end
+    counts[key] = (counts[key] or 0) + 1
+    return sq:getX(), sq:getY(), sq:getZ(), def, room:getName(), sq
+end
+
 local function streetTile(x, y, rmin, rmax, awayX, awayY, ok)
     local cell = getCell()
     local base = awayX and math.atan2(y - awayY, x - awayX) or nil

@@ -192,6 +192,8 @@ steps.nest = function(zs, done)
                         local kind
                         if reason == "arrived: breakin" and inside then kind = "broke in"
                         elseif string.find(reason, "^arrived") and inside then kind = "inside"
+                        -- it went out of the player's sight on the way: the mod finishes such a walk at once
+                        elseif string.find(reason, "^placed in a nest") and inside then kind = "inside, unseen"
                         elseif reason == "arrived: wall" then kind = "wall"
                         else kind = "failed" end
                         r.result = kind

@@ -11,7 +11,7 @@
     "Sandbox_Hivelight_TransitionMinutes": "Transition length (minutes)",
     "Sandbox_Hivelight_TransitionMinutes_tooltip": "In-game minutes zombies spend leaving the nests after dusk, and returning to them before dawn.",
     "Sandbox_Hivelight_BreakIn": "Break into closed buildings",
-    "Sandbox_Hivelight_BreakIn_tooltip": "What zombies may break at dawn when no building nearby has an open way in. They break in the way vanilla zombies do: smash a window and climb through, thump a door down. Buildings with players inside are not spared.",
+    "Sandbox_Hivelight_BreakIn_tooltip": "What zombies may break to get into a building at dawn or out of it at dusk when there is no open way nearby. They do it the way vanilla zombies do: smash a window and climb through, thump a door down. Barricades hold for long, above all against a single zombie. Buildings with players inside are not spared.",
     "Sandbox_Hivelight_BreakIn_option1": "Nothing (sleep by a wall)",
     "Sandbox_Hivelight_BreakIn_option2": "Windows only",
     "Sandbox_Hivelight_BreakIn_option3": "Windows and doors",

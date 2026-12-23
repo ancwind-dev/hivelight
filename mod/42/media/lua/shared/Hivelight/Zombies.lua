@@ -18,7 +18,10 @@ local Zombies = {
     ROOM_LEG_MS = 25000,        -- the same for the last leg, already inside the building
     ENTRANCE_NEAR = 3,          -- tiles: a walk that failed further from its entrance does not blame the entrance
     BREAK_TIMEOUT_MS = 180000,  -- the same on a sound leg (thumping a door down is slow)
-    MAX_TRIP_MS = 480000,       -- hard limit for a whole walk, whatever happens
+    -- Thumping a barricade in sight counts as progress this long: a plank has 1000 health, a metal sheet 5000,
+    -- a blow takes 1 to 5. With the limits above a lone zombie left every barricade half broken.
+    BARRICADE_MS = 3600000,
+    MAX_TRIP_MS = 480000,       -- hard limit for a whole walk, whatever happens (but see BARRICADE_MS)
     ARRIVE_DIST = 1.5,
     CHECK_MS = 1000,
     STUCK_SECONDS = 5,      -- no movement this long while walking = path failed
@@ -592,6 +595,17 @@ local function updateHoming()
             elseif string.find(stateName, "Climb") then
                 h.progressAt = now      -- climbing through a window or over a fence is progress too
             end
+            if leg.barricade and string.find(stateName, "Thump") then
+                if not h.hammerStart then
+                    h.hammerStart = now
+                    if H.Brain then H.Brain.count("started on a barricade") end
+                end
+                -- out of sight the usual limits stay: its walk is then finished instantly somewhere else
+                if now - h.hammerStart < Zombies.BARRICADE_MS and not H.unwatched(zombie:getCurrentSquare()) then
+                    h.progressAt, h.retries, h.hijacks = now, 0, 0
+                    h.deadline = math.max(h.deadline, now + Zombies.BREAK_TIMEOUT_MS)
+                end
+            end
             local entering = h.plan.kind == "nest" or h.plan.kind == "breakin"
             local allowance = leg.sound and Zombies.BREAK_TIMEOUT_MS or (entering and h.leg > 1 and leg.inside and not leg.entrance)
                 and Zombies.ROOM_LEG_MS or Zombies.NO_PROGRESS_MS
@@ -635,6 +649,11 @@ local function updateHoming()
             elseif not busy and math.floor(zombie:getZ()) == leg.z and dist <= Zombies.ARRIVE_DIST
                 and (not leg.inside or Zombies.isIndoors(zombie))
                 and (not leg.outside or not Zombies.isIndoors(zombie)) then
+                if leg.breaking and h.hammerStart then
+                    H.info("homing", H.zid(zombie) .. string.format(" GOT THROUGH the barricade after %.0f s", (now - h.hammerStart) / 1000))
+                    if H.Brain then H.Brain.count("got through a barricade") end
+                    h.hammerStart = nil
+                end
                 if h.leg < #h.plan.legs then
                     H.info("homing", H.zid(zombie) .. " reached " .. leg.label)
                     h.leg, h.retries = h.leg + 1, 0

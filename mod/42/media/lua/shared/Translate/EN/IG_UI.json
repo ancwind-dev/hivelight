@@ -131,7 +131,7 @@
     "IGUI_Hivelight_MapRefillOff": "Refill is off in the sandbox",
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
-    "IGUI_Hivelight_Check_94count": "1. Open the Knox County map (key M). The box at the bottom left says \"Big hives: 42\".",
-    "IGUI_Hivelight_Check_94tests": "2. By day stand next to a house with sleeping zombies. The self-tests tab, the button for all three: sleep, waking, nest. Result: passed.",
-    "IGUI_Hivelight_Check_94night": "3. Live through the night until the next morning, fast-forward is fine. At night the zombies roam, in the morning they sleep in houses again."
+    "IGUI_Hivelight_Check_95option": "1. Sandbox options, Hivelight, \"Break into closed buildings\": choose \"Everything, barricades too\".",
+    "IGUI_Hivelight_Check_95tests": "2. By day stand next to a house with sleeping zombies. The self-tests tab, the button for all three: sleep, waking, nest. Result: passed.",
+    "IGUI_Hivelight_Check_95boards": "3. Live through the night. At dawn, without fast-forward, stand 15-20 tiles from boarded-up houses: zombies in the street hit the boards and do not give up."
 }

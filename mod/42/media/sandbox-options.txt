@@ -50,7 +50,7 @@ option Hivelight.BreakIn
 {
     type = enum,
     numValues = 4,
-    default = 3,
+    default = 4,
     page = Hivelight,
     translation = Hivelight_BreakIn,
     valueTranslation = Hivelight_BreakIn,

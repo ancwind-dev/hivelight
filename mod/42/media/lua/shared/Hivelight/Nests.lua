@@ -40,7 +40,7 @@ local Nests = {
     MAX_CANDIDATES = 10,
     OPEN_DETOUR = 15,           -- walk this much further to an open building rather than break into a closer one
     DOOR_PENALTY = 4,           -- tiles: windows break faster than doors
-    BARRICADE_PENALTY = 10,
+    BARRICADE_PENALTY = 20,     -- planks hold for minutes: walk this much further to a plain window or door
     CACHE_MS = 30000,
     CACHE_PARTIAL_MS = 5000,    -- scans with unloaded squares (right after loading) are redone sooner
     FULL_DETOUR = 15,           -- on foot: walk this much further rather than into a house that is at its norm
@@ -508,7 +508,8 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
         local def, e = breakin.def, breakin.e
         local plan = { kind = "breakin", def = def, entrance = e, legs = {
             { x = e.ox, y = e.oy, z = 0, label = "outside the " .. e.kind },
-            { x = e.x, y = e.y, z = 0, inside = true, entrance = true, sound = true, breaking = true, label = "break in through the " .. e.kind },
+            { x = e.x, y = e.y, z = 0, inside = true, entrance = true, sound = true, breaking = true, barricade = e.level == 4,
+                label = "break in through the " .. e.kind .. (e.level == 4 and " (barricaded)" or "") },
         } }
         local rx, ry, rz, room = walkSpot(breakin.rooms, e, counts, coming, taken)
         if rx then
@@ -1228,17 +1229,20 @@ function Nests.exitFor(x, y, z)
             local allowed = Config.get("BreakIn")
             for _, e in ipairs(ent.closed) do
                 if e.level <= allowed then
-                    local d = (e.x - x) ^ 2 + (e.y - y) ^ 2 + (e.level == 3 and Nests.DOOR_PENALTY ^ 2 or 0)
+                    local d = math.sqrt((e.x - x) ^ 2 + (e.y - y) ^ 2) + (e.level == 3 and Nests.DOOR_PENALTY or 0)
+                        + (e.level == 4 and Nests.BARRICADE_PENALTY or 0)
                     if not bestD or d < bestD then best, bestD = e, d end
                 end
             end
             breaking = best ~= nil
         end
         if best then
+            local barricade = breaking and best.level == 4
             local plan = { kind = "exit", def = def, entrance = best, legs = {
-                { x = best.x, y = best.y, z = 0, sound = breaking, label = "to the " .. best.kind },
-                { x = best.ox, y = best.oy, z = 0, outside = true, sound = breaking, breaking = breaking,
-                    label = (breaking and "break out through the " or "out through the ") .. best.kind },
+                { x = best.x, y = best.y, z = 0, sound = breaking, barricade = barricade, label = "to the " .. best.kind },
+                { x = best.ox, y = best.oy, z = 0, outside = true, sound = breaking, breaking = breaking, barricade = barricade,
+                    label = (breaking and "break out through the " or "out through the ") .. best.kind
+                        .. (barricade and " (barricaded)" or "") },
             } }
             local tx, ty = streetTile(best.ox, best.oy, 3, 8, cx, cy)
             if tx then plan.legs[3] = { x = tx, y = ty, z = 0, label = "street" } end

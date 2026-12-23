@@ -21,6 +21,7 @@ local Config, Phase, State, Net, Zombies, Watch = H.Config, H.Phase, H.State, H.
 local Debug = {
     torch = false,
     overlay = false,            -- labels over zombies and a status panel (drawn every frame)
+    map = true,                 -- hives, bases and cleared houses on the world map (DebugMap)
     OVERLAY_TILES = 30,
     AREA_TILES = 15,            -- "zombies around" actions
 }
@@ -168,6 +169,14 @@ Debug.switches = {
         flip = function()
             Debug.overlay = not Debug.overlay
             H.info("menu", "clicked: overlay " .. tostring(Debug.overlay))
+        end,
+    },
+    map = {             -- the layer on the world map
+        get = function() return Debug.map end,
+        flip = function()
+            Debug.map = not Debug.map
+            if H.DebugMap then H.DebugMap.reset() end
+            H.info("menu", "clicked: map layer " .. tostring(Debug.map))
         end,
     },
     quiet = {           -- invisible / ghost players wake sleepers too

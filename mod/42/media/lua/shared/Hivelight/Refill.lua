@@ -55,6 +55,8 @@ local function enabled()
     return Hibernate.enabled()
 end
 
+Refill.enabled = enabled
+
 -- Deaths and the player's bases are noted for the refill and for big hives (Hives.draws), either one on.
 local function noting()
     if isClient() or isServer() or not Config.get("Enabled") then return false end
@@ -328,6 +330,21 @@ function Refill.counts()
         end
     end
     return known, withDeaths, died, bases
+end
+
+-- For the debug layer of the map: the player's bases and the buildings with deaths. def is nil when the map
+-- has no building there (any more); left: game hours until the refill may start.
+function Refill.places()
+    local list = {}
+    if not ModData.exists("Hivelight_Refill") then return list end
+    local now = hours()
+    for key, e in pairs(store()) do
+        if e.base or (e.k or 0) > 0 then
+            list[#list + 1] = { def = defAt(key), x = e.x, y = e.y, base = e.base == true, died = e.k or 0,
+                left = Refill.AFTER_HOURS - (now - (e.lp or 0)) }
+        end
+    end
+    return list
 end
 
 function Refill.text()

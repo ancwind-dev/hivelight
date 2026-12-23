@@ -20,8 +20,11 @@ local Panel = {
     HIVE_MS = 3000,         -- the line about the nearest hive counts zombies in all its rooms
     MIN_WIDTH = 480,
     -- What to look at in this version; texts are IGUI_Hivelight_Check_<id>. An empty list hides the tab.
-    -- A new round of checks: new ids (the marks are kept by id).
-    CHECKS = { "panel", "rain", "clear", "fog", "wander", "hivebase", "mall", "cleared" },
+    -- Only the round being tested now, few steps, in the order to do them. Change it together with every
+    -- change that needs a look in the game, and give the tester the same steps in the chat: a list that did
+    -- not match confused them twice. New ids each round (the marks are kept by id). Waiting for a later
+    -- round, texts are there: wander, hivebase, mall, cleared.
+    CHECKS = { "86rain", "86clear", "86tests", "86day" },
     CHECK_FILE = "checklist.txt",
 }
 H.DebugPanel = Panel

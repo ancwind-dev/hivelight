@@ -95,14 +95,10 @@
     "IGUI_Hivelight_SwitchQuiet": "Invisible players wake zombies too",
     "IGUI_Hivelight_Arrive": "As if I had just arrived (20 seconds)",
     "IGUI_Hivelight_RefillNow": "Refill cleared buildings now",
-    "IGUI_Hivelight_ChecksNote": "Marks go to the log and stay in the next games. The same button again takes a mark back.",
+    "IGUI_Hivelight_ChecksNote": "Go from top to bottom. After each step press Works or Wrong. The same button again takes the mark back.",
     "IGUI_Hivelight_CheckOk": "Works",
     "IGUI_Hivelight_CheckBad": "Wrong",
     "IGUI_Hivelight_Mark": "Something is strange here: mark it in the log",
-    "IGUI_Hivelight_Check_panel": "This panel: the button on the left, all tabs, no text cut off.",
-    "IGUI_Hivelight_Check_rain": "Heavy rain by day, do not press the phase buttons. After 15 game minutes zombies come out, an hour later the phase is night because of the weather.",
-    "IGUI_Hivelight_Check_clear": "Then clear, 3 hours before dusk or earlier: after 30 game minutes zombies go back.",
-    "IGUI_Hivelight_Check_fog": "The same with thick fog.",
     "IGUI_Hivelight_Check_wander": "\"Roam by day\" at 10: walk 150 tiles away in the morning, come back in 1 or 2 game hours, some still roam.",
     "IGUI_Hivelight_Check_hivebase": "Sleep in the police station, leave for 30 real minutes, come back by day: no crowd inside.",
     "IGUI_Hivelight_Check_mall": "The big store in the north of Rosewood (8000,11265): the nearest hive is a mall.",
@@ -117,5 +113,9 @@
     "IGUI_Hivelight_NextHome": "it has cleared: zombies go home in %1 min.",
     "IGUI_Hivelight_NextDay": "zombies are going home, day in %1 min.",
     "IGUI_Hivelight_NextDusk": "it has cleared, but dusk is near: zombies stay out.",
-    "IGUI_Hivelight_NextClock": "everything follows the clock."
+    "IGUI_Hivelight_NextClock": "everything follows the clock.",
+    "IGUI_Hivelight_Check_86rain": "1. By day: the tab with time and weather, heavy rain. The line \"What is next\" counts the minutes, then zombies come out.",
+    "IGUI_Hivelight_Check_86clear": "2. Wait for the night because of the weather, then press Clear there. The line counts down, then zombies go home.",
+    "IGUI_Hivelight_Check_86tests": "3. When it is day again, stand next to sleeping zombies. Self-tests, the button for all three. Wait for the result.",
+    "IGUI_Hivelight_Check_86day": "4. Force the night, wait for zombies in the street, then force the day. Zombies near you walk to houses, they do not fall asleep standing. Then follow the clock again."
 }

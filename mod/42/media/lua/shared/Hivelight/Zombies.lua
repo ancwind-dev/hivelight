@@ -488,6 +488,11 @@ local function roomMissed(h)
 end
 
 -- The current leg failed (path lost or stuck) after all retries.
+local function atBuilding(zombie, def)
+    local x, y, r = zombie:getX(), zombie:getY(), Zombies.ENTRANCE_NEAR
+    return x >= def:getX() - r and x <= def:getX2() + r and y >= def:getY() - r and y <= def:getY2() + r
+end
+
 -- thumped: it stood thumping something in its way (it is stopped by now)
 local function legFailed(zombie, h, reason, thumped)
     local leg = h.plan.legs[h.leg]
@@ -512,6 +517,10 @@ local function legFailed(zombie, h, reason, thumped)
         if progress >= Zombies.MIN_PROGRESS
             and (zombie:getX() - e.x - 0.5) ^ 2 + (zombie:getY() - e.y - 0.5) ^ 2 <= Zombies.ENTRANCE_NEAR ^ 2 then
             H.Nests.markBlocked(h.plan.def, e)
+        elseif atBuilding(zombie, h.plan.def) then
+            -- at the walls of this very building: another door or window of it. Test 88: three zombies stuck
+            -- beside a door of a building with 12 open ones, the only one near, slept in the street.
+            h.exclude[e.x .. "," .. e.y] = true
         else
             h.exclude[h.plan.def:getIDString()] = true
         end

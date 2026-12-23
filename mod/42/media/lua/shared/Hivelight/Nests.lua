@@ -45,6 +45,7 @@ local Nests = {
     CACHE_PARTIAL_MS = 5000,    -- scans with unloaded squares (right after loading) are redone sooner
     FULL_DETOUR = 15,           -- on foot: walk this much further rather than into a house that is at its norm
     CROWD_DETOUR = 1,           -- on foot: a door or window counts this much further per zombie walking to it
+    ROOM_FAR = 15,              -- on foot: a room this many tiles from the entrance counts as one norm fuller
     ROOM_RETRY_MS = 120000,     -- a room a walker could not get to (a closed inner door) is left out this long
     WALL_SEARCH = 12,           -- how far around the zombie to look for a building wall
     cache = {},         -- building id string -> { t, open = { entrances }, total, missing }
@@ -350,7 +351,9 @@ local function fill(rooms, counts, coming)
 end
 
 -- Where in the building to sleep: a basement below its norm, else the room behind the entrance while it is
--- below its norm, else the emptiest room. x, y, z, room; nil: no free tile found.
+-- below its norm, else the emptiest room, near ones first. x, y, z, room; nil: no free tile found.
+-- Test 88: in a building 65 tiles long the emptiest room was up to 58 tiles and many closed doors away;
+-- 35 zombies thumped an inner door or got stuck and slept in the passages.
 local function walkSpot(rooms, e, counts, coming, taken)
     local order = {}
     local first = getWorld():getMetaGrid():getRoomAt(e.x, e.y, 0)
@@ -360,6 +363,9 @@ local function walkSpot(rooms, e, counts, coming, taken)
         if f < 1 then
             if room:getZ() < 0 then f = f - 2 elseif first and k == first:getIDString() then f = -1 end
         end
+        local dx = math.max(math.max(room:getX() - e.x, e.x - room:getX2() + 1), 0)
+        local dy = math.max(math.max(room:getY() - e.y, e.y - room:getY2() + 1), 0)
+        f = f + math.sqrt(dx * dx + dy * dy) / Nests.ROOM_FAR
         order[#order + 1] = { room = room, f = f }
     end
     table.sort(order, function(a, b) return a.f < b.f end)
@@ -447,11 +453,14 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
             if #ent.open > 0 then
                 local best, bestD
                 for _, e in ipairs(ent.open) do
-                    local d = math.sqrt((e.x - x) ^ 2 + (e.y - y) ^ 2) + (atDoor[e.x .. "," .. e.y] or 0) * Nests.CROWD_DETOUR
-                    if not bestD or d < bestD then best, bestD = e, d end
+                    local key = e.x .. "," .. e.y
+                    local d = math.sqrt((e.x - x) ^ 2 + (e.y - y) ^ 2) + (atDoor[key] or 0) * Nests.CROWD_DETOUR
+                    if not exclude[key] and (not bestD or d < bestD) then best, bestD = e, d end
                 end
                 local c = { def = def, e = best, d = math.sqrt(list[i].d) + extra, rooms = rooms, full = full }
-                if over then
+                if not best then
+                    -- this zombie got stuck on its way to each of them
+                elseif over then
                     if not packed or full < packed.full then packed = c end
                 elseif not open or c.d < open.d then
                     open = c
@@ -459,7 +468,7 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
             end
             if allowed >= 2 and not over then
                 for _, e in ipairs(ent.closed) do
-                    if e.level <= allowed then
+                    if e.level <= allowed and not exclude[e.x .. "," .. e.y] then
                         local score = math.sqrt((e.ox + 0.5 - x) ^ 2 + (e.oy + 0.5 - y) ^ 2)
                             + (e.level == 3 and Nests.DOOR_PENALTY or 0) + (e.level == 4 and Nests.BARRICADE_PENALTY or 0)
                             - (bonus[def] or 0) + extra

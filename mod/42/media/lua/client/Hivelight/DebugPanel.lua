@@ -24,7 +24,7 @@ local Panel = {
     -- change that needs a look in the game, and give the tester the same steps in the chat: a list that did
     -- not match confused them twice. New ids each round (the marks are kept by id). Waiting for a later
     -- round, texts are there: wander, hivebase, mall, cleared.
-    CHECKS = { "88home", "88basement", "88tests" },
+    CHECKS = { "89home", "89mall", "89wander" },
     CHECK_FILE = "checklist.txt",
 }
 H.DebugPanel = Panel

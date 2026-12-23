@@ -43,6 +43,9 @@ local Nests = {
     BARRICADE_PENALTY = 10,
     CACHE_MS = 30000,
     CACHE_PARTIAL_MS = 5000,    -- scans with unloaded squares (right after loading) are redone sooner
+    FULL_DETOUR = 15,           -- on foot: walk this much further rather than into a house that is at its norm
+    CROWD_DETOUR = 1,           -- on foot: a door or window counts this much further per zombie walking to it
+    ROOM_RETRY_MS = 120000,     -- a room a walker could not get to (a closed inner door) is left out this long
     WALL_SEARCH = 12,           -- how far around the zombie to look for a building wall
     cache = {},         -- building id string -> { t, open = { entrances }, total, missing }
 }
@@ -126,13 +129,41 @@ local function defKey(def) return def:getIDString() end
 -- it behind them; footsteps woke them and they came out after the player.
 Nests.PLAYER_HOME_MS = 30 * 60 * 1000
 local playerHomes = {}          -- building id -> last time a player was inside (ms)
+
+-- A basement added to a house is a building of its own under it (its own BuildingDef, no ground floor).
+local function hasGround(def)
+    local rooms = def:getRooms()
+    for i = 0, rooms:size() - 1 do if rooms:get(i):getZ() == 0 then return true end end
+    return false
+end
+local function overlap(a, b)
+    return a:getX() < b:getX2() and a:getX2() > b:getX() and a:getY() < b:getY2() and a:getY2() > b:getY()
+end
+
+-- The basement of a player's home is home too, and the house above a basement: its ids.
+local homeParts = {}            -- building id -> { ids }
+local function partsOf(def)
+    local key = def:getIDString()
+    local ids = homeParts[key]
+    if not ids then
+        ids = { key }
+        local ground = hasGround(def)
+        for _, d in ipairs(defsAround(def:getX(), def:getY(), Nests.SEARCH_RADIUS)) do
+            if d ~= def and overlap(d, def) and (not ground or not hasGround(d)) then ids[#ids + 1] = d:getIDString() end
+        end
+        homeParts[key] = ids
+    end
+    return ids
+end
 function Nests.notePlayerHomes()
     local now = getTimestampMs()
     for _, p in ipairs(H.players()) do
         local sq = p:getCurrentSquare()
         local b = sq and sq:getBuilding()
         local def = b and b:getDef()
-        if def then playerHomes[def:getIDString()] = now end
+        if def then
+            for _, id in ipairs(partsOf(def)) do playerHomes[id] = now end
+        end
     end
 end
 function Nests.isPlayerHome(def)
@@ -234,20 +265,110 @@ function Nests.markBlocked(def, entrance)
 end
 
 -- A random tile inside the room that contains (x, y, z); nil if not found.
-local function tileInRoom(x, y, z)
-    local room = getWorld():getMetaGrid():getRoomAt(x, y, z)
-    if not room then return nil end
+-- taken: tiles other walkers are going to ("x,y,z"), or nil
+local function tileOf(room, taken)
+    local z = room:getZ()
     for _ = 1, 12 do
         local tx = ZombRand(room:getX(), room:getX2())
         local ty = ZombRand(room:getY(), room:getY2())
         if room:isInside(tx, ty, z) then
             local sq = getCell():getGridSquare(tx, ty, z)
-            if not sq or H.emptySquare(sq) then return tx, ty, z, room end
+            if (not sq or H.emptySquare(sq)) and not (taken and taken[tx .. "," .. ty .. "," .. z]) then return tx, ty, z, room end
         end
     end
     return nil
 end
+
+local function tileInRoom(x, y, z)
+    local room = getWorld():getMetaGrid():getRoomAt(x, y, z)
+    if not room then return nil end
+    return tileOf(room)
+end
 Nests.tileInRoom = tileInRoom
+
+-- Walks (test 86). A walker took the nearest open building and slept in the room behind its nearest window,
+-- however many were there: 84 zombies in a garage with a norm of 7, up to 8 on a tile, the last ones
+-- thumped the windows beside the jam and slept in the street. Nobody ever walked down to a basement. Now
+-- the sleepers and the ones on their way are counted, as for the instant moves.
+local roomCounts                -- below
+local noWay = {}                -- RoomDef id -> until (ms): a walker inside the building did not get there
+
+function Nests.noWayTo(room) noWay[room:getIDString()] = getTimestampMs() + Nests.ROOM_RETRY_MS end
+
+-- Zombies on their way in: by room, by entrance ("x,y"), and the tiles they go to ("x,y,z")
+local function heading()
+    local rooms, doors, tiles = {}, {}, {}
+    for zombie, h in pairs(H.Zombies and H.Zombies.homing or {}) do
+        local p = h.plan
+        if p.room and p.entrance then
+            local k, e = p.room:getIDString(), p.entrance.x .. "," .. p.entrance.y
+            local last = p.legs[#p.legs]
+            tiles[last.x .. "," .. last.y .. "," .. last.z] = true
+            local outside = h.leg < #p.legs         -- on the last leg it is counted where it stands,
+            if outside then doors[e] = (doors[e] or 0) + 1 end
+            if outside or math.floor(zombie:getZ()) ~= p.room:getZ() then       -- but for the stairs
+                rooms[k] = (rooms[k] or 0) + 1
+            end
+        end
+    end
+    return rooms, doors, tiles
+end
+
+-- The rooms a walker may choose in a building: its ground floor and basements, and the basement under it
+-- that is a building of its own (hasGround), entered through the house.
+local function walkRooms(def, list)
+    local out = {}
+    local function add(d, below)
+        local rooms = d:getRooms()
+        for i = 0, rooms:size() - 1 do
+            local room = rooms:get(i)
+            local z = room:getZ()
+            if (z < 0 or z == 0 and not below) and (noWay[room:getIDString()] or 0) < getTimestampMs()
+                and Nests.roomSealed(room) == false then
+                out[#out + 1] = room
+            end
+        end
+    end
+    add(def, false)
+    for _, e in ipairs(list) do
+        local d = e.def
+        if d ~= def and overlap(d, def) and not Nests.isPlayerHome(d) and not hasGround(d) then
+            add(d, true)
+        end
+    end
+    return out
+end
+
+-- How full these rooms are, 1 = at the norm; walkers on their way count too.
+local function fill(rooms, counts, coming)
+    local n, norm = 0, 0
+    for _, room in ipairs(rooms) do
+        local k = room:getIDString()
+        n, norm = n + (counts[k] or 0) + (coming[k] or 0), norm + Nests.roomCapacity(room)
+    end
+    return norm > 0 and n / norm or 0
+end
+
+-- Where in the building to sleep: a basement below its norm, else the room behind the entrance while it is
+-- below its norm, else the emptiest room. x, y, z, room; nil: no free tile found.
+local function walkSpot(rooms, e, counts, coming, taken)
+    local order = {}
+    local first = getWorld():getMetaGrid():getRoomAt(e.x, e.y, 0)
+    for _, room in ipairs(rooms) do
+        local k = room:getIDString()
+        local f = ((counts[k] or 0) + (coming[k] or 0)) / Nests.roomCapacity(room)
+        if f < 1 then
+            if room:getZ() < 0 then f = f - 2 elseif first and k == first:getIDString() then f = -1 end
+        end
+        order[#order + 1] = { room = room, f = f }
+    end
+    table.sort(order, function(a, b) return a.f < b.f end)
+    for i = 1, math.min(Nests.PLACE_ROOMS, #order) do
+        local x, y, z, room = tileOf(order[i].room, taken)
+        if x then return x, y, z, room end
+    end
+    return tileInRoom(e.x, e.y, 0)
+end
 
 -- An outdoor free square right next to a building (a wall, a porch) nearest to x, y; nil if none loaded.
 -- The building's bounding box is not enough: inside it there are yards, porches and parking lots
@@ -312,48 +433,65 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
     local allowed = Config.get("BreakIn")
     local skipped = {}
     local open, breakin     -- best open building, best closed entrance to break
+    local packed            -- every room of it overfilled: only when there is nothing else, the least full
+    local counts = roomCounts()
+    local coming, atDoor, taken = heading()
     for i = 1, math.min(Nests.MAX_CANDIDATES, #list) do
         local def = list[i].def
         if not exclude[defKey(def)] and not Nests.isPlayerHome(def) then
             local ent = Nests.entrances(def)
-            if #ent.open > 0 and not open then
+            local rooms = (#ent.open > 0 or allowed >= 2 and #ent.closed > 0) and walkRooms(def, list) or {}
+            local full = fill(rooms, counts, coming)
+            local extra = full >= 1 and Nests.FULL_DETOUR or 0
+            local over = full >= (Hives.is(def) and Hives.OVERFILL or Nests.OVERFILL)
+            if #ent.open > 0 then
                 local best, bestD
                 for _, e in ipairs(ent.open) do
-                    local d = (e.x - x) ^ 2 + (e.y - y) ^ 2
+                    local d = math.sqrt((e.x - x) ^ 2 + (e.y - y) ^ 2) + (atDoor[e.x .. "," .. e.y] or 0) * Nests.CROWD_DETOUR
                     if not bestD or d < bestD then best, bestD = e, d end
                 end
-                open = { def = def, e = best, d = math.sqrt(list[i].d) }
+                local c = { def = def, e = best, d = math.sqrt(list[i].d) + extra, rooms = rooms, full = full }
+                if over then
+                    if not packed or full < packed.full then packed = c end
+                elseif not open or c.d < open.d then
+                    open = c
+                end
             end
-            if allowed >= 2 then
+            if allowed >= 2 and not over then
                 for _, e in ipairs(ent.closed) do
                     if e.level <= allowed then
                         local score = math.sqrt((e.ox + 0.5 - x) ^ 2 + (e.oy + 0.5 - y) ^ 2)
                             + (e.level == 3 and Nests.DOOR_PENALTY or 0) + (e.level == 4 and Nests.BARRICADE_PENALTY or 0)
-                            - (bonus[def] or 0)
-                        if not breakin or score < breakin.score then breakin = { def = def, e = e, score = score } end
+                            - (bonus[def] or 0) + extra
+                        if not breakin or score < breakin.score then breakin = { def = def, e = e, score = score, rooms = rooms } end
                     end
                 end
             end
-            if #ent.open == 0 then
+            if over then
+                skipped[#skipped + 1] = def:getIDString() .. string.format(" full (%.1f of its norm)", full)
+            elseif #ent.open == 0 then
                 skipped[#skipped + 1] = def:getIDString() .. " " .. (ent.total == 0 and "no doors/windows found" or "closed")
                     .. (ent.missing > 0 and " (partly unloaded)" or "")
             end
         end
     end
-    local skippedText = #skipped > 0 and (" | closed: " .. table.concat(skipped, "; ")) or ""
+    local skippedText = #skipped > 0 and (" | not taken: " .. table.concat(skipped, "; ")) or ""
+    -- (a sleeper in the street does not get up for a packed house)
+    if not open and not breakin and not nestOnly then open = packed end
 
     if open and (not breakin or open.d <= breakin.score + Nests.OPEN_DETOUR) then
         local def, best = open.def, open.e
         local plan = { kind = "nest", def = def, entrance = best,
             legs = { { x = best.x, y = best.y, z = best.z, inside = true, entrance = true, label = "entrance (" .. best.kind .. ")" } } }
-        local rx, ry, rz, room = tileInRoom(best.x, best.y, best.z)
+        local rx, ry, rz, room = walkSpot(open.rooms, best, counts, coming, taken)
         if rx then
+            plan.room = room
             plan.legs[2] = { x = rx, y = ry, z = rz, inside = true, label = "room '" .. tostring(room:getName()) .. "'" }
         end
         H.info("nest", "for " .. where .. ": " .. defText(def) .. string.format(", %.1f tiles", open.d)
             .. ", enter by " .. best.kind .. " at " .. best.x .. "," .. best.y
-            .. (rx and (", then room '" .. tostring(room:getName()) .. "' tile " .. rx .. "," .. ry) or ", no room tile found")
-            .. skippedText)
+            .. (rx and (", then room '" .. tostring(room:getName()) .. "' tile " .. rx .. "," .. ry .. "," .. rz) or ", no room tile found")
+            .. string.format(", %.1f of its norm", open.full) .. skippedText)
         return plan
     end
 
@@ -363,8 +501,9 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
             { x = e.ox, y = e.oy, z = 0, label = "outside the " .. e.kind },
             { x = e.x, y = e.y, z = 0, inside = true, entrance = true, sound = true, breaking = true, label = "break in through the " .. e.kind },
         } }
-        local rx, ry, rz, room = tileInRoom(e.x, e.y, 0)
+        local rx, ry, rz, room = walkSpot(breakin.rooms, e, counts, coming, taken)
         if rx then
+            plan.room = room
             plan.legs[3] = { x = rx, y = ry, z = rz, inside = true, label = "room '" .. tostring(room:getName()) .. "'" }
         end
         H.info("nest", "for " .. where .. ": BREAK IN " .. defText(def) .. " through the " .. e.kind
@@ -414,7 +553,7 @@ Nests.OCCUPANCY_MS = 2000
 
 -- zombies per room (RoomDef id string), counted from the loaded zombie list, kept for OCCUPANCY_MS
 local occupancy, occupancyAt = {}, 0
-local function roomCounts()
+roomCounts = function()
     local now = getTimestampMs()
     if now - occupancyAt < Nests.OCCUPANCY_MS then return occupancy end
     occupancy, occupancyAt = {}, now

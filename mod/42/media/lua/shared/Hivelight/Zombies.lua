@@ -15,6 +15,8 @@ local Zombies = {
     -- No fixed time per walk: zombies were sent 30..70 tiles and a slow one makes ~0.5 tile/s, so a
     -- 2-minute limit ran out on the way (test 7). A walk fails when it stops getting closer instead.
     NO_PROGRESS_MS = 60000,     -- a leg fails when the zombie got no tile closer to its point for this long
+    ROOM_LEG_MS = 25000,        -- the same for the last leg, already inside the building
+    ENTRANCE_NEAR = 3,          -- tiles: a walk that failed further from its entrance does not blame the entrance
     BREAK_TIMEOUT_MS = 180000,  -- the same on a sound leg (thumping a door down is slow)
     MAX_TRIP_MS = 480000,       -- hard limit for a whole walk, whatever happens
     ARRIVE_DIST = 1.5,
@@ -473,6 +475,15 @@ local function giveUp(zombie, h, reason)
     end
 end
 
+-- Inside the building, but not in the room it was going to (a closed inner door, no stairs): others try
+-- another room for a while. Not for the room behind the entrance: there it is only the crowd.
+local function roomMissed(h)
+    local room, e = h.plan.room, h.plan.entrance
+    if not room or not e or room:getZ() == 0 and room:isInside(e.x, e.y, 0) then return end
+    H.Nests.noWayTo(room)
+    if H.Brain then H.Brain.count(room:getZ() < 0 and "did not get to the basement" or "did not get to the room") end
+end
+
 -- The current leg failed (path lost or stuck) after all retries.
 local function legFailed(zombie, h, reason)
     local leg = h.plan.legs[h.leg]
@@ -482,6 +493,7 @@ local function legFailed(zombie, h, reason)
     local progress = math.sqrt((zombie:getX() - h.startX) ^ 2 + (zombie:getY() - h.startY) ^ 2)
     local entering = h.plan.kind == "nest" or h.plan.kind == "breakin"
     if entering and h.leg > 1 and Zombies.isIndoors(zombie) then
+        roomMissed(h)
         Zombies.sleep(zombie, "arrived: inside, room tile unreachable")
     elseif progress < Zombies.MIN_PROGRESS then
         -- it never really moved: do not blame the entrance (that blocked it for everybody else)
@@ -489,7 +501,14 @@ local function legFailed(zombie, h, reason)
             progress, tostring(zombie:getCurrentStateName())))
     elseif entering then
         -- could not get in: this entrance is no good, try again (same building's other entrances or another one)
-        H.Nests.markBlocked(h.plan.def, h.plan.entrance)
+        -- Test 86: a zombie stuck in a jam at one house marked the only window of a garage 36 tiles away as
+        -- blocked, for everybody. Far from the entrance: only this zombie looks elsewhere.
+        local e = h.plan.entrance
+        if (zombie:getX() - e.x - 0.5) ^ 2 + (zombie:getY() - e.y - 0.5) ^ 2 <= Zombies.ENTRANCE_NEAR ^ 2 then
+            H.Nests.markBlocked(h.plan.def, e)
+        else
+            h.exclude[h.plan.def:getIDString()] = true
+        end
         if h.replans >= Zombies.MAX_REPLANS then
             giveUp(zombie, h, "no reachable nest after " .. h.replans .. " replans")
             return
@@ -584,7 +603,8 @@ local function updateHoming()
                 h.progressAt = now      -- climbing through a window or over a fence is progress too
             end
             local entering = h.plan.kind == "nest" or h.plan.kind == "breakin"
-            local allowance = leg.sound and Zombies.BREAK_TIMEOUT_MS or Zombies.NO_PROGRESS_MS
+            local allowance = leg.sound and Zombies.BREAK_TIMEOUT_MS or (entering and h.leg > 1 and leg.inside and not leg.entrance)
+                and Zombies.ROOM_LEG_MS or Zombies.NO_PROGRESS_MS
 
             -- Nobody sees it: finish the walk now (into a nest / out to the street), no more pathfinding.
             -- Saves CPU with big populations, and no zombie stays stuck out of sight for long.
@@ -635,6 +655,7 @@ local function updateHoming()
                     if h.plan.kind == "exit" then
                         Zombies.release(zombie, "arrived outside")
                     else
+                        if h.plan.room and h.plan.room:getZ() < 0 and H.Brain then H.Brain.count("walked down to a basement") end
                         Zombies.sleep(zombie, "arrived: " .. h.plan.kind)
                     end
                 end
@@ -645,7 +666,7 @@ local function updateHoming()
                 if rx then
                     h.plan.legs, h.leg, h.retries = { { x = rx, y = ry, z = rz, inside = true,
                         label = "room '" .. tostring(room:getName()) .. "'" } }, 1, 0
-                    h.legStarted = nil
+                    h.legStarted, h.plan.room = nil, nil
                     startLeg(zombie, h, "got inside on the way")
                 else
                     Zombies.sleep(zombie, "arrived: got inside on the way")
@@ -705,6 +726,7 @@ local function updateHoming()
                 local reason = (not hasGoal) and "path goal lost" or ("stuck " .. h.stuck .. " s")
                 if entering and leg.inside and not leg.entrance and Zombies.isIndoors(zombie) then
                     -- inside the nest already, only the room tile is not reachable: sleep here
+                    roomMissed(h)
                     Zombies.sleep(zombie, "arrived: inside, stopped on the way to the room (" .. reason .. ")")
                 elseif h.retries < Zombies.MAX_RETRIES then
                     h.retries = h.retries + 1

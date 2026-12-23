@@ -42,6 +42,8 @@ local Test = {
     kinds = {},                 -- step -> { kind -> count }, for the summary
     wasPaused = false,
     forcedPhase = false,
+    kind = nil, startedAt = 0,  -- the test running now
+    outcomes = {},              -- kind -> { ok, text }: how it ended last time this session (debug panel)
 }
 H.SelfTest = Test
 
@@ -426,18 +428,21 @@ local function restore(why)
 end
 
 local function finish()
-    local parts = {}
+    local parts, short, ok = {}, {}, true
     for _, step in ipairs({ "sleep", "wake", "nest", "dawn", "dusk", "api", "reserve" }) do
         local r = Test.results[step]
         if r then
             local extra = {}
             for k, v in pairs(Test.kinds[step] or {}) do extra[#extra + 1] = k .. " " .. v end
             table.sort(extra)
+            short[#short + 1] = step .. " " .. r.pass .. "/" .. r.total
+            if r.pass < r.total then ok = false end
             parts[#parts + 1] = step .. " " .. r.pass .. "/" .. r.total .. (#extra > 0 and (" (" .. table.concat(extra, ", ") .. ")") or "")
         end
     end
     local text = "SELF-TEST RESULT: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing tested")
     H.info("test", text)
+    Test.outcomes[Test.kind] = { ok = ok and #short > 0, text = table.concat(short, ", ") }
     -- errors Hivelight caught this session (H.try), any place: a self-test can pass while a handler fails
     local errs = {}
     for where, n in pairs(H.errorCounts()) do errs[#errs + 1] = where .. " " .. n end
@@ -463,10 +468,12 @@ function Test.run(kind)
     local zs = pick()
     if #zs == 0 then
         H.info("test", "no zombies within " .. Test.RADIUS .. " tiles, nothing to test")
+        Test.outcomes[kind] = { none = true }
         say("No zombies within " .. Test.RADIUS .. " tiles")
         return
     end
     Test.running, Test.results, Test.kinds, Test.forcedPhase = true, {}, {}, false
+    Test.kind, Test.startedAt = kind, getTimestampMs()
     Test.wasPaused = Brain.paused
     Brain.setPaused(kind ~= "phases", "self-test " .. kind)
     H.info("test", "START " .. kind .. " with " .. #zs .. " zombies, game speed " .. getGameSpeed()
@@ -494,6 +501,7 @@ Events.OnTick.Add(function()
         if not H.try("self-test", item.fn) then
             H.warn("test", "self-test aborted by the error above")
             Test.queue, Test.running = {}, false
+            Test.outcomes[Test.kind] = { aborted = true }
             H.try("self-test restore", restore, "self-test aborted")
             return
         end

@@ -314,7 +314,8 @@ function Refill.debugDueNow()
     return n
 end
 
-function Refill.text()
+-- buildings known, those with deaths, zombies that died in them, the player's bases
+function Refill.counts()
     local known, withDeaths, died, bases = 0, 0, 0, 0
     if ModData.exists("Hivelight_Refill") then
         for _, e in pairs(store()) do
@@ -326,6 +327,11 @@ function Refill.text()
             end
         end
     end
+    return known, withDeaths, died, bases
+end
+
+function Refill.text()
+    local known, withDeaths, died, bases = Refill.counts()
     return string.format("refill: buildings known %d (to refill %d, %d zombies; the player's bases %d), deaths counted %d, moved in from the reserve %d into %d buildings, no reserve near %d, full again %d%s",
         known, withDeaths, died, bases, Refill.stats.died, Refill.stats.back, Refill.stats.buildings, Refill.stats.empty,
         Refill.stats.full, job and (", refilling " .. job.key .. " now") or "")

@@ -143,6 +143,22 @@ def icon(poster):
     return img.resize((64, 64), Image.LANCZOS)
 
 
+def panel_button():
+    # the button of the debug panel in the game's left column: the same moon and house, no background
+    big = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+    moon = Image.new("L", big.size, 0)
+    d = ImageDraw.Draw(moon)
+    d.ellipse((250, 20, 480, 250), fill=255)
+    d.ellipse((310, -10, 540, 220), fill=0)
+    big.paste((244, 200, 96, 255), (0, 0), moon)
+    d = ImageDraw.Draw(big)
+    d.polygon([(20, 290), (200, 150), (380, 290)], fill=(200, 200, 205, 255))
+    d.rectangle((60, 290, 340, 480), fill=(200, 200, 205, 255))
+    d.rectangle((110, 335, 180, 405), fill=(250, 170, 60, 255))
+    d.rectangle((230, 335, 295, 480), fill=(60, 58, 66, 255))
+    return big.resize((128, 128), Image.LANCZOS)
+
+
 def main():
     img = sky()
     draw_sun_moon(img)
@@ -150,6 +166,8 @@ def main():
     title(img)
     img.save(os.path.join(ROOT, "mod", "42", "poster.png"), optimize=True)
     icon(img).save(os.path.join(ROOT, "mod", "42", "icon.png"), optimize=True)
+    os.makedirs(os.path.join(ROOT, "mod", "42", "media", "ui"), exist_ok=True)
+    panel_button().save(os.path.join(ROOT, "mod", "42", "media", "ui", "Hivelight_Panel.png"), optimize=True)
     os.makedirs(os.path.join(ROOT, "workshop"), exist_ok=True)
     img.resize((512, 512), Image.LANCZOS).save(os.path.join(ROOT, "workshop", "preview.png"), optimize=True)
     print("ok")

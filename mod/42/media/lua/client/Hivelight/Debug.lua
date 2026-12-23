@@ -1,5 +1,6 @@
--- Debug menu: right click on the world -> Hivelight.
--- Shown in singleplayer when the game runs with -debug OR the sandbox option "Debug log" is on,
+-- Debug tools: the actions behind the debug panel (DebugPanel.lua), the right-click menu for one zombie
+-- (right click on the world -> Hivelight), the labels over zombies and the log probes.
+-- Available in singleplayer when the game runs with -debug OR the sandbox option "Debug log" is on,
 -- and in MP to admins (the server checks admin rights again).
 -- Every click is logged (category "menu"), so the log shows what the tester did and when.
 
@@ -25,7 +26,7 @@ local Debug = {
 }
 H.Debug = Debug
 
-local function canUse()
+function Debug.canUse()
     if isClient() then return isAdmin() or getDebug() end
     return getDebug() or Config.get("DebugLog") == true
 end
@@ -126,6 +127,91 @@ function Debug.selfTest(kind)
     H.SelfTest.run(kind)
 end
 
+function Debug.refillNow()
+    H.info("menu", "clicked: refill due now")
+    say("Hivelight: " .. tostring(H.Refill.debugDueNow()) .. " cleared buildings are due now (by day, unseen)")
+end
+
+function Debug.arriveMe()
+    H.arrive(getPlayer(), "debug menu")
+    say("Arrival: zombies around may be moved in sight for 20 s")
+end
+
+-- Switches: is it on, and turn it over.
+Debug.switches = {
+    automation = {      -- zombies follow day / night
+        get = function() return not H.Brain.paused end,
+        flip = function()
+            H.info("menu", "clicked: automation " .. (H.Brain.paused and "on" or "off"))
+            H.Brain.setPaused(not H.Brain.paused, "debug menu")
+        end,
+    },
+    -- SP only: the sandbox switch itself, in memory for this session (not saved). Turning it off wakes
+    -- the sleepers as Brain meets them, like an existing save with the option off.
+    enabled = {
+        get = function() return Config.get("Enabled") == true end,
+        flip = function()
+            local on = not Config.get("Enabled")
+            SandboxVars.Hivelight = SandboxVars.Hivelight or {}
+            SandboxVars.Hivelight.Enabled = on
+            H.info("menu", "clicked: sandbox Enabled " .. tostring(on))
+        end,
+    },
+    overlay = {         -- zombie states on screen
+        get = function() return Debug.overlay end,
+        flip = function()
+            Debug.overlay = not Debug.overlay
+            H.info("menu", "clicked: overlay " .. tostring(Debug.overlay))
+        end,
+    },
+    quiet = {           -- invisible / ghost players wake sleepers too
+        get = function() return H.Wake.seeQuiet == true end,
+        flip = function()
+            H.Wake.seeQuiet = not H.Wake.seeQuiet
+            H.info("menu", "clicked: wake sees invisible players " .. tostring(H.Wake.seeQuiet))
+        end,
+    },
+    nearest = {         -- the 3 nearest zombies in the log
+        get = function() return Watch.nearest == true end,
+        flip = function()
+            Watch.nearest = not Watch.nearest
+            H.info("menu", "clicked: watch nearest " .. tostring(Watch.nearest))
+        end,
+    },
+    torch = {           -- flashlights of all players in the log
+        get = function() return Debug.torch end,
+        flip = function()
+            Debug.torch = not Debug.torch
+            H.info("menu", "clicked: log flashlights " .. tostring(Debug.torch))
+        end,
+    },
+}
+
+-- "Something looks strange here": where, when, and what the zombies around were doing.
+Debug.marks = 0
+function Debug.mark()
+    local p = getPlayer()
+    if not p then return end
+    Debug.marks = Debug.marks + 1
+    local sq = p:getCurrentSquare()
+    local list, near = getCell():getZombieList(), {}
+    for i = 0, list:size() - 1 do
+        local z = list:get(i)
+        if not z:isDead() then
+            local d = math.sqrt((z:getX() - p:getX()) ^ 2 + (z:getY() - p:getY()) ^ 2)
+            if d <= Debug.OVERLAY_TILES then near[#near + 1] = { z = z, d = d } end
+        end
+    end
+    table.sort(near, function(a, b) return a.d < b.d end)
+    H.info("mark", string.format("#%d SOMETHING STRANGE HERE | player at %.0f,%.0f,%d %s | %s | %d zombies within %d tiles",
+        Debug.marks, p:getX(), p:getY(), math.floor(p:getZ()), sq and sq:getBuilding() and "indoors" or "outdoors",
+        Debug.phaseText(), #near, Debug.OVERLAY_TILES))
+    for i = 1, math.min(12, #near) do
+        H.info("mark", string.format("  %.0f tiles, state %s | ", near[i].d, tostring(Zombies.data(near[i].z).state)) .. H.describe(near[i].z))
+    end
+    say("Marked in the log: #" .. Debug.marks)
+end
+
 -- The zombie on the clicked square, or the nearest one on the squares around it.
 local function zombieAt(worldobjects)
     local center
@@ -155,121 +241,23 @@ end
 
 -- Menu ----------------------------------------------------------------------------------------------
 
+-- Everything else is in the panel.
 local function onFillMenu(playerNum, context, worldobjects, test)
-    if test or not canUse() then return end
+    if test or not Debug.canUse() then return end
     local root = context:addOption("Hivelight")
     local menu = ISContextMenu:getNew(context)
     context:addSubMenu(root, menu)
 
     local info = menu:addOption(Debug.phaseText())
     info.notAvailable = true
-    local logInfo = menu:addOption("Log: " .. tostring(H.Log.dir or "") .. tostring(H.Log.name or "(opens when the game starts)"))
-    logInfo.notAvailable = true
-    if H.Hibernate then
-        local hib = menu:addOption((H.Hibernate.enabled() and "" or "(option off) ") .. H.Hibernate.text())
-        hib.notAvailable = true
-    end
-    if H.Refill then
-        local refill = menu:addOption(H.Refill.text())
-        refill.notAvailable = true
-    end
-    local me = getSpecificPlayer(playerNum)
-    if H.Hives and H.Hives.enabled() and me then
-        local hives = menu:addOption(H.Hives.text(me:getX(), me:getY()))
-        hives.notAvailable = true
-    end
-    local note = H.activeOnlyNote and H.activeOnlyNote()
-    if note then
-        local warnOpt = menu:addOption("WARNING: " .. note)
-        warnOpt.notAvailable = true
-    end
-
-    menu:addOption("Self-test: ALL (sleep, wake, nest)", "all", Debug.selfTest)
-    menu:addOption("Self-test: sleep", "sleep", Debug.selfTest)
-    menu:addOption("Self-test: wake", "wake", Debug.selfTest)
-    menu:addOption("Self-test: nest", "nest", Debug.selfTest)
-    menu:addOption("Self-test: phase cycle (dawn -> sleep, dusk -> street)", "phases", Debug.selfTest)
-    menu:addOption("Self-test: API v2 (for other mods)", "api", Debug.selfTest)
-    menu:addOption("Self-test: reserve (leaves the world, comes back the same)", "reserve", Debug.selfTest)
-    if H.Refill then
-        menu:addOption("Refill: cleared buildings are due now (as if 36 game hours passed)", nil, function()
-            H.info("menu", "clicked: refill due now")
-            say("Hivelight: " .. tostring(H.Refill.debugDueNow()) .. " cleared buildings are due now (by day, unseen)")
-        end)
-    end
-
-    local auto = menu:addOption("Automation by phase (zombies follow day / night)", nil, function()
-        H.info("menu", "clicked: automation " .. (H.Brain.paused and "on" or "off"))
-        H.Brain.setPaused(not H.Brain.paused, "debug menu")
-        say("Hivelight automation " .. (H.Brain.paused and "OFF" or "ON"))
-    end)
-    menu:setOptionChecked(auto, not H.Brain.paused)
-
-    -- SP only: the sandbox switch itself, in memory for this session (not saved). Turning it off wakes
-    -- the sleepers as Brain meets them, like an existing save with the option off.
-    if not isClient() then
-        local enabled = Config.get("Enabled")
-        local opt = menu:addOption("Sandbox: Enable day/night cycle (this session only)", nil, function()
-            SandboxVars.Hivelight = SandboxVars.Hivelight or {}
-            SandboxVars.Hivelight.Enabled = not enabled
-            H.info("menu", "clicked: sandbox Enabled " .. tostring(not enabled))
-            say("Hivelight cycle " .. (enabled and "OFF: sleepers wake up" or "ON"))
-        end)
-        menu:setOptionChecked(opt, enabled)
-    end
-
+    if H.DebugPanel then menu:addOption(getText("IGUI_Hivelight_OpenPanel"), nil, function() H.DebugPanel.open() end) end
     local zombie = zombieAt(worldobjects)
     if zombie then
-        menu:addOption("Zombie: report", zombie, Debug.report)
-        menu:addOption("Zombie: sleep", zombie, Debug.command, "sleep")
-        menu:addOption("Zombie: wake", zombie, Debug.command, "wake")
-        menu:addOption("Zombie: go to nest and sleep", zombie, Debug.command, "nest")
+        menu:addOption(getText("IGUI_Hivelight_ZombieReport"), zombie, Debug.report)
+        menu:addOption(getText("IGUI_Hivelight_ZombieSleep"), zombie, Debug.command, "sleep")
+        menu:addOption(getText("IGUI_Hivelight_ZombieWake"), zombie, Debug.command, "wake")
+        menu:addOption(getText("IGUI_Hivelight_ZombieNest"), zombie, Debug.command, "nest")
     end
-
-    for _, phase in ipairs({ Phase.DAY, Phase.DUSK, Phase.NIGHT, Phase.DAWN }) do
-        menu:addOption("Force phase: " .. phase, phase, Debug.force)
-    end
-    menu:addOption("Follow the clock again", "clock", Debug.force)
-
-    if not isClient() then
-        menu:addOption("Time: 2 min before dusk", "dusk", Debug.jumpTo)
-        menu:addOption("Time: 2 min before dawn begins", "dawn", Debug.jumpTo)
-        menu:addOption("Time: noon", "noon", Debug.jumpTo)
-        menu:addOption("Weather: heavy rain", 0.9, Debug.weather, 0)
-        menu:addOption("Weather: thick fog", 0, Debug.weather, 0.9)
-        menu:addOption("Weather: clear", 0, Debug.weather, 0)
-        menu:addOption("Weather: let the game decide", nil, Debug.weather)
-    end
-    menu:addOption("Zombies within " .. Debug.AREA_TILES .. " tiles: sleep", "sleep", Debug.area)
-    menu:addOption("Zombies within " .. Debug.AREA_TILES .. " tiles: wake", "wake", Debug.area)
-    menu:addOption("Zombies within " .. Debug.AREA_TILES .. " tiles: go to nest", "nest", Debug.area)
-    menu:addOption("Treat me as just arrived (as after a teleport, 20 s)", nil, function()
-        H.arrive(getPlayer(), "debug menu")
-        say("Arrival: zombies around may be moved in sight for 20 s")
-    end)
-
-    local overlay = menu:addOption("Show zombie states on screen", nil, function()
-        Debug.overlay = not Debug.overlay
-        H.info("menu", "clicked: overlay " .. tostring(Debug.overlay))
-    end)
-    menu:setOptionChecked(overlay, Debug.overlay)
-    local quiet = menu:addOption("Invisible / ghost players wake sleepers too (test waking)", nil, function()
-        H.Wake.seeQuiet = not H.Wake.seeQuiet
-        H.info("menu", "clicked: wake sees invisible players " .. tostring(H.Wake.seeQuiet))
-        say("Waking by invisible players: " .. (H.Wake.seeQuiet and "ON" or "OFF"))
-    end)
-    menu:setOptionChecked(quiet, H.Wake.seeQuiet)
-
-    local nearest = menu:addOption("Watch the 3 nearest zombies in the log", nil, function()
-        Watch.nearest = not Watch.nearest
-        H.info("menu", "clicked: watch nearest " .. tostring(Watch.nearest))
-    end)
-    menu:setOptionChecked(nearest, Watch.nearest)
-    local torch = menu:addOption("Log flashlights of all players", nil, function()
-        Debug.torch = not Debug.torch
-        H.info("menu", "clicked: log flashlights " .. tostring(Debug.torch))
-    end)
-    menu:setOptionChecked(torch, Debug.torch)
 end
 
 Events.OnFillWorldObjectContextMenu.Add(onFillMenu)
@@ -368,32 +356,42 @@ local function label(z, now)
     return "awake (" .. tostring(d and d.state or "new") .. ")", "awake"
 end
 
+-- What the loaded zombies are doing: counts by kind (COLORS), plus sitting and loaded. each: called for
+-- every living zombie with its label and kind.
+function Debug.census(each)
+    local now = getTimestampMs()
+    local list = getCell():getZombieList()
+    local counts = { asleep = 0, walking = 0, woken = 0, chasing = 0, roam = 0, awake = 0, other = 0, sitting = 0, loaded = list:size() }
+    for i = 0, list:size() - 1 do
+        local z = list:get(i)
+        if not z:isDead() then
+            local text, kind = label(z, now)
+            counts[kind] = counts[kind] + 1
+            if kind == "asleep" and Zombies.isSitting(z) then counts.sitting = counts.sitting + 1 end
+            if each then each(z, text, kind) end
+        end
+    end
+    return counts
+end
+
 local shown, panel, lastBuild = {}, {}, 0
 local function build()
     local p = getPlayer()
     shown, panel = {}, {}
     if not p then return end
     local now = getTimestampMs()
-    local list = getCell():getZombieList()
-    local counts = { asleep = 0, walking = 0, woken = 0, chasing = 0, roam = 0, awake = 0, other = 0 }
-    local sitting, r2 = 0, Debug.OVERLAY_TILES ^ 2
-    for i = 0, list:size() - 1 do
-        local z = list:get(i)
-        if not z:isDead() then
-            local text, kind = label(z, now)
-            counts[kind] = counts[kind] + 1
-            if kind == "asleep" and Zombies.isSitting(z) then sitting = sitting + 1 end
-            if (z:getX() - p:getX()) ^ 2 + (z:getY() - p:getY()) ^ 2 <= r2 and math.floor(z:getZ()) == math.floor(p:getZ()) then
-                shown[#shown + 1] = { z = z, text = text, color = COLORS[kind] }
-            end
+    local r2 = Debug.OVERLAY_TILES ^ 2
+    local counts = Debug.census(function(z, text, kind)
+        if (z:getX() - p:getX()) ^ 2 + (z:getY() - p:getY()) ^ 2 <= r2 and math.floor(z:getZ()) == math.floor(p:getZ()) then
+            shown[#shown + 1] = { z = z, text = text, color = COLORS[kind] }
         end
-    end
+    end)
     local gt = getGameTime()
     panel[1] = string.format("Hivelight %s | phase %s%s | %02d:%02d | speed %s%s", H.VERSION, tostring(State.get()),
         State.forced and " (forced)" or (H.Weather and H.Weather.isBad()) and " (weather)" or "", gt:getHour(), gt:getMinutes(), tostring(getGameSpeed()),
         H.Brain.paused and " | AUTOMATION OFF" or "")
     panel[2] = string.format("loaded %d: asleep %d (sit %d), walking %d, woken %d, chasing %d, roam %d, other awake %d, not ours %d",
-        list:size(), counts.asleep, sitting, counts.walking, counts.woken, counts.chasing, counts.roam, counts.awake, counts.other)
+        counts.loaded, counts.asleep, counts.sitting, counts.walking, counts.woken, counts.chasing, counts.roam, counts.awake, counts.other)
     panel[3] = H.Perf.lastMs and string.format("mod cost %.2f ms/tick (last 10 s)", H.Perf.lastMs)
         or "mod cost: shown when the debug log is on"
     local extra = {}

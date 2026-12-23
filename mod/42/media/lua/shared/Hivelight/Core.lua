@@ -77,7 +77,9 @@ H.LOG_LEGEND = {
     "[hibernate] by day a zombie with no loaded room near left the world (sandbox Hibernate); at dusk it came back on its spot",
     "[arrival]  a player arrived somewhere (teleport, spawn chooser): zombies around may be moved in their sight for a while",
     "[compat]   integrations with other mods: enabled, and what they reported",
-    "[menu]     what the tester clicked in the debug menu",
+    "[menu]     what the tester clicked in the debug panel or menu",
+    "[check]    the checklist of the debug panel: what the tester marked as working or wrong",
+    "[mark]     the tester pressed \"Mark in the log\": something looked strange here and now",
 }
 
 local function join(...)
@@ -446,7 +448,7 @@ function Perf.take()
         total / secs / 10)
         .. (#parts > 0 and table.concat(parts, ", ") or "nothing")
     Perf.parts, Perf.ticks, Perf.since = {}, 0, now
-    Perf.last, Perf.lastMs = text, total / ticks
+    Perf.last, Perf.lastMs, Perf.lastShare = text, total / ticks, total / secs / 10
     return text
 end
 

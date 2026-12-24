@@ -49,6 +49,7 @@ local Nests = {
     FULL_DETOUR = 15,           -- on foot: walk this much further rather than into a house that is at its norm
     CROWD_DETOUR = 1,           -- on foot: a door or window counts this much further per zombie walking to it
     ROOM_FAR = 15,              -- on foot: a room this many tiles from the entrance counts as one norm fuller
+    NO_ENTRY_MS = 600000,       -- an open window the game does not let a zombie climb through is left out this long
     ROOM_RETRY_MS = 120000,     -- a room a walker could not get to (a closed inner door) is left out this long
     WALL_SEARCH = 12,           -- how far around the zombie to look for a building wall
     cache = {},         -- building id string -> { t, open = { entrances }, total, missing }
@@ -198,6 +199,19 @@ local function classify(o)
     return nil
 end
 
+-- The window or empty window frame of an entrance (nil: a door, or not loaded), and whether it is open now
+function Nests.windowOf(e)
+    local out, into = getCell():getGridSquare(e.ox, e.oy, 0), getCell():getGridSquare(e.x, e.y, 0)
+    if not out or not into then return nil end
+    local o = out:getWindowTo(into) or out:getWindowFrameTo(into)
+    if not o then return nil end
+    local kind, open = classify(o)
+    if not kind then return nil end
+    return o, open
+end
+
+local noEntry = {}      -- "x,y" of the inside square -> until (ms), see Nests.noWayIn
+
 local function inBuilding(sq) return sq ~= nil and sq:getBuilding() ~= nil end
 
 -- Scan the ground floor outline of a building (plus one tile around it) for doors and windows that lead
@@ -228,7 +242,9 @@ function Nests.entrances(def)
                             local e = { x = inside:getX(), y = inside:getY(), z = 0, kind = kind, level = level,
                                 ox = outside:getX(), oy = outside:getY() }
                             res.total = res.total + 1
-                            if open then
+                            if (noEntry[e.x .. "," .. e.y] or 0) > now then
+                                -- open, but nobody gets through
+                            elseif open then
                                 res.open[#res.open + 1] = e
                             else
                                 res.closed[#res.closed + 1] = e
@@ -266,6 +282,12 @@ function Nests.markBlocked(def, entrance)
             end
         end
     end
+end
+
+-- An open window the game does not let a zombie climb through (furniture behind it): nobody is sent there for a while
+function Nests.noWayIn(def, e)
+    noEntry[e.x .. "," .. e.y] = getTimestampMs() + Nests.NO_ENTRY_MS
+    Nests.markBlocked(def, e)
 end
 
 -- A random tile inside the room that contains (x, y, z); nil if not found.

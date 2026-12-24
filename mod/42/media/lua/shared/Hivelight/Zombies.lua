@@ -27,6 +27,8 @@ local Zombies = {
     STUCK_SECONDS = 5,      -- no movement this long while walking = path failed
     MAX_RETRIES = 2,        -- re-issue the path this many times per leg
     MAX_REPLANS = 2,        -- pick another building this many times
+    MAX_REISSUES = 3,       -- say it again this many times per leg when the zombie stands idle with its order
+    MAX_CLIMBS = 6,         -- stop it and tell it to climb this many times, then leave it to the game's path
     MAX_HIJACKS = 8,        -- give the path back this many times when wandering replaces it
     GETUP_MS = 4000,
     -- a sitting zombie needs GETUP_MS to stand up before it can walk
@@ -384,6 +386,51 @@ local function distTo(zombie, p)
     return math.sqrt((zombie:getX() - p.x - 0.5) ^ 2 + (zombie:getY() - p.y - 0.5) ^ 2)
 end
 
+-- Standing right outside an open window: tell it to climb. A path does not do it (test 96): from the square in
+-- front the way in is a straight line, the game then walks the zombie without a path (WalkTowardState), and
+-- that state has no way over into climbing (media/actiongroups/zombie/walktoward): it ran on the spot.
+-- true: handled. false: a door, a window still to be broken, not on that square: walk as usual.
+local function climbIn(zombie, h, leg)
+    local e = h.plan.entrance
+    if not leg.entrance or not e or (h.climbs or 0) >= Zombies.MAX_CLIMBS or zombie:isCrawling()
+        or math.floor(zombie:getX()) ~= e.ox or math.floor(zombie:getY()) ~= e.oy or math.floor(zombie:getZ()) ~= 0 then
+        return false
+    end
+    local w, open = H.Nests.windowOf(e)
+    if not w or not open and leg.sound then return false end
+    if not open or not w:canClimbThrough(zombie) then
+        -- closed since it was chosen, or furniture behind it: another entrance, no point in pushing at this one
+        H.info("homing", H.zid(zombie) .. " cannot climb in at " .. e.x .. "," .. e.y .. (open and "" or " (not open any more)")
+            .. " | " .. H.describe(zombie))
+        Zombies.story(zombie, "cannot climb in here")
+        if H.Brain then H.Brain.count("window cannot be climbed") end
+        if open then H.Nests.noWayIn(h.plan.def, e) else H.Nests.markBlocked(h.plan.def, e) end
+        h.exclude[e.x .. "," .. e.y] = true
+        Zombies.apply(zombie, "nest", "window cannot be climbed", h.exclude)
+        return true
+    end
+    h.climbs = (h.climbs or 0) + 1
+    if string.find(tostring(zombie:getCurrentStateName()), "WalkToward") then
+        -- stop it first, it climbs at the next check
+        Zombies.stopMoving(zombie)
+        zombie:setVariable("bMoving", false)
+        return true
+    end
+    if not h.toldToClimb then
+        h.toldToClimb = true
+        Zombies.story(zombie, "climbs in")
+        if H.Brain then H.Brain.count("told to climb in") end
+    end
+    -- Its path still ends at the square outside: it climbed in, back out to that square and in again (test 97)
+    local pfb = zombie:getPathFindBehavior2()
+    if pfb then pfb:cancel() end
+    zombie:setPath2(nil)
+    zombie:setVariable("bPathfind", false)
+    zombie:setVariable("bMoving", false)
+    if instanceof(w, "IsoWindowFrame") then zombie:climbThroughWindowFrame(w) else zombie:climbThroughWindow(w) end
+    return true
+end
+
 local function startLeg(zombie, h, why)
     local leg = h.plan.legs[h.leg]
     zombie:setUseless(false)
@@ -400,8 +447,9 @@ local function startLeg(zombie, h, why)
     h.getUpUntil = nil
     if h.legStarted ~= h.leg then
         -- a new leg: progress is measured towards its point from here
-        h.legStarted, h.bestDist, h.progressAt, h.hijacks = h.leg, nil, getTimestampMs(), 0
+        h.legStarted, h.bestDist, h.progressAt, h.hijacks, h.reissued = h.leg, nil, getTimestampMs(), 0, 0
     end
+    if climbIn(zombie, h, leg) then return end
     if leg.sound then
         -- a sound goal: the game lets the zombie thump the window/door in its way (see Nests.lua)
         zombie:pathToSound(leg.x, leg.y, leg.z)
@@ -727,6 +775,14 @@ local function updateHoming()
                         (now - h.startedAt) / 1000) .. H.describe(zombie))
                 end
                 h.stuck = 0     -- climbing a fence or getting up: let the animation finish, then check again
+            elseif climbIn(zombie, h, leg) then
+                -- told again, or sent to another entrance
+            elseif hasGoal and ours and h.stuck >= 1 and h.reissued < Zombies.MAX_REISSUES
+                and string.find(stateName, "ZombieIdle") then
+                -- The order got lost: given in the moment its last path ended, and the game clears the walking
+                -- flags at the end of a path (PathFindState). It stood there until STUCK_SECONDS (test 96).
+                h.reissued = h.reissued + 1
+                startLeg(zombie, h, "stands idle, told again")
             elseif hasGoal and not ours then
                 -- Only interruptions without progress count (the counter is reset when the zombie gets closer).
                 -- The game takes over only an idle zombie, so our path has already ended: usually in front of a
@@ -833,7 +889,8 @@ end
 -- Apply an action to a zombie this Lua state decides for.
 -- "nest": walk to the nearest open building and sleep inside (see Nests.planFor for the fallbacks).
 -- "leave": wake up and walk out of the building to the street, then roam freely.
-function Zombies.apply(zombie, action, why)
+-- exclude: buildings and entrances not to be chosen, action "nest" (or nil)
+function Zombies.apply(zombie, action, why, exclude)
     why = why or "command"
     if action == "sleep" then
         Zombies.sleep(zombie, why)
@@ -845,7 +902,7 @@ function Zombies.apply(zombie, action, why)
             Zombies.sleep(zombie, "sitting: resting in place, indoors")
             return
         end
-        local plan = H.Nests.planFor(zombie:getX(), zombie:getY(), nil, zombie:getZ())
+        local plan = H.Nests.planFor(zombie:getX(), zombie:getY(), exclude, zombie:getZ())
         if sitting and (not plan or plan.kind == "wall") then
             -- nothing to get into: it stays sitting where it is (it is already against a wall)
             Zombies.sleep(zombie, "sitting: resting in place, no shelter")

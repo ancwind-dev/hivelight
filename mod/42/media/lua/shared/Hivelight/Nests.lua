@@ -13,8 +13,11 @@
 --   BreakIn 1: nothing   2: windows   3: windows and doors   4: also barricaded ones
 --
 -- Nests.planFor(x, y, exclude, z, nestOnly) returns a plan the zombie follows leg by leg:
---   kind "nest":  legs = entrance (inside square next to the open door/window), then a tile in that room;
---                 both legs count as reached only when the zombie stands inside the building (leg.inside)
+--   kind "nest":  legs = the square outside the open door/window (leg.approach), the entrance (inside square
+--                 next to it), then a tile in that room; the last two count as reached only when the zombie
+--                 stands inside the building (leg.inside).
+--                 The approach (test 95): the pathfinder counts closed and boarded windows as a way through, so
+--                 a zombie sent straight inside took the window next to the open one and hammered on it.
 --   kind "breakin": no open building nearby: outside the closed window/door, through it (sound goal), a room tile
 --   kind "wall":  nothing to get into: one leg to an outdoor square right next to a building wall
 --   kind "here":  the zombie already stands inside a building (any floor, basements too): sleep in place
@@ -285,7 +288,6 @@ local function tileInRoom(x, y, z)
     if not room then return nil end
     return tileOf(room)
 end
-Nests.tileInRoom = tileInRoom
 
 -- Walks (test 86). A walker took the nearest open building and slept in the room behind its nearest window,
 -- however many were there: 84 zombies in a garage with a norm of 7, up to 8 on a tile, the last ones
@@ -491,11 +493,14 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
     if open and (not breakin or open.d <= breakin.score + Nests.OPEN_DETOUR) then
         local def, best = open.def, open.e
         local plan = { kind = "nest", def = def, entrance = best,
-            legs = { { x = best.x, y = best.y, z = best.z, inside = true, entrance = true, label = "entrance (" .. best.kind .. ")" } } }
+            legs = {
+                { x = best.ox, y = best.oy, z = best.z, approach = true, label = "outside the " .. best.kind },
+                { x = best.x, y = best.y, z = best.z, inside = true, entrance = true, label = "entrance (" .. best.kind .. ")" },
+            } }
         local rx, ry, rz, room = walkSpot(open.rooms, best, counts, coming, taken)
         if rx then
             plan.room = room
-            plan.legs[2] = { x = rx, y = ry, z = rz, inside = true, label = "room '" .. tostring(room:getName()) .. "'" }
+            plan.legs[3] = { x = rx, y = ry, z = rz, inside = true, label = "room '" .. tostring(room:getName()) .. "'" }
         end
         H.info("nest", "for " .. where .. ": " .. defText(def) .. string.format(", %.1f tiles", open.d)
             .. ", enter by " .. best.kind .. " at " .. best.x .. "," .. best.y
@@ -507,7 +512,7 @@ function Nests.planFor(x, y, exclude, z, nestOnly)
     if breakin then
         local def, e = breakin.def, breakin.e
         local plan = { kind = "breakin", def = def, entrance = e, legs = {
-            { x = e.ox, y = e.oy, z = 0, label = "outside the " .. e.kind },
+            { x = e.ox, y = e.oy, z = 0, approach = true, label = "outside the " .. e.kind },
             { x = e.x, y = e.y, z = 0, inside = true, entrance = true, sound = true, breaking = true, barricade = e.level == 4,
                 label = "break in through the " .. e.kind .. (e.level == 4 and " (barricaded)" or "") },
         } }

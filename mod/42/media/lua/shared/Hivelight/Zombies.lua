@@ -413,6 +413,26 @@ local function startLeg(zombie, h, why)
         .. leg.x .. "," .. leg.y .. "," .. leg.z .. string.format(" (%.1f tiles) [%s] | ", distTo(zombie, leg), why) .. H.describe(zombie))
 end
 
+local function nextLeg(zombie, h, why, leg)
+    h.leg, h.retries = leg or h.leg + 1, 0
+    startLeg(zombie, h, why)
+end
+
+-- Is the zombie at the end of this leg? In front of an entrance (leg.approach) only the very square counts:
+-- from the one beside it the game leads the zombie through the closed window beside the open one (test 95).
+local function atLegEnd(zombie, leg, dist)
+    if math.floor(zombie:getZ()) ~= leg.z then return false end
+    if leg.approach then return math.floor(zombie:getX()) == leg.x and math.floor(zombie:getY()) == leg.y end
+    return dist <= Zombies.ARRIVE_DIST and (not leg.inside or Zombies.isIndoors(zombie))
+        and (not leg.outside or not Zombies.isIndoors(zombie))
+end
+
+local function insideOf(zombie, def)
+    local sq = zombie:getCurrentSquare()
+    local b = sq and sq:getBuilding()
+    return b ~= nil and b:getDef():getIDString() == def:getIDString()
+end
+
 -- Follow a plan from Nests.planFor and fall asleep at the end (see updateHoming for failures).
 function Zombies.walkPlan(zombie, plan, why)
     if plan.kind == "here" or #plan.legs == 0 then
@@ -480,7 +500,7 @@ local function legFailed(zombie, h, reason, thumped)
     local progress = math.sqrt((zombie:getX() - h.startX) ^ 2 + (zombie:getY() - h.startY) ^ 2)
     local entering = h.plan.kind == "nest" or h.plan.kind == "breakin"
     if entering and h.leg > 1 and Zombies.isIndoors(zombie) then
-        roomMissed(h)
+        if not leg.entrance then roomMissed(h) end      -- (at the entrance it has not tried the room yet)
         Zombies.sleep(zombie, "arrived: inside, room tile unreachable")
     elseif progress < Zombies.MIN_PROGRESS and not (thumped and entering and h.replans < Zombies.MAX_REPLANS) then
         -- it never really moved: do not blame the entrance (that blocked it for everybody else)
@@ -525,7 +545,8 @@ end
 local function breakThrough(leg)
     -- never inside a nest on the way to a room: that is through the building's own doors (test 8:
     -- zombies already inside knocked out inner doors to reach a random room tile)
-    if leg.sound or leg.inside and not leg.entrance or Config.get("BreakIn") < 3 then return false end
+    -- nor on the way to the square outside an entrance: nothing there is to be broken
+    if leg.sound or leg.approach or leg.inside and not leg.entrance or Config.get("BreakIn") < 3 then return false end
     leg.sound = true
     return true
 end
@@ -646,9 +667,7 @@ local function updateHoming()
                     H.info("homing", H.zid(zombie) .. " stood up")
                     startLeg(zombie, h, "stood up")
                 end
-            elseif not busy and math.floor(zombie:getZ()) == leg.z and dist <= Zombies.ARRIVE_DIST
-                and (not leg.inside or Zombies.isIndoors(zombie))
-                and (not leg.outside or not Zombies.isIndoors(zombie)) then
+            elseif not busy and atLegEnd(zombie, leg, dist) then
                 if leg.breaking and h.hammerStart then
                     H.info("homing", H.zid(zombie) .. string.format(" GOT THROUGH the barricade after %.0f s", (now - h.hammerStart) / 1000))
                     if H.Brain then H.Brain.count("got through a barricade") end
@@ -656,8 +675,7 @@ local function updateHoming()
                 end
                 if h.leg < #h.plan.legs then
                     H.info("homing", H.zid(zombie) .. " reached " .. leg.label)
-                    h.leg, h.retries = h.leg + 1, 0
-                    startLeg(zombie, h, "next leg")
+                    nextLeg(zombie, h, "next leg")
                 else
                     local secs = (now - h.startedAt) / 1000
                     H.info("homing", H.zid(zombie) .. string.format(" ARRIVED (%s) after %.0f s", h.plan.kind, secs))
@@ -668,18 +686,9 @@ local function updateHoming()
                         Zombies.sleep(zombie, "arrived: " .. h.plan.kind)
                     end
                 end
-            elseif not busy and entering and not leg.inside and Zombies.isIndoors(zombie) then
-                -- inside a building before its entrance (the path led through another window or door, it
-                -- broke it): any building is a nest, go a bit further in and sleep there
-                local rx, ry, rz, room = H.Nests.tileInRoom(math.floor(zombie:getX()), math.floor(zombie:getY()), math.floor(zombie:getZ()))
-                if rx then
-                    h.plan.legs, h.leg, h.retries = { { x = rx, y = ry, z = rz, inside = true,
-                        label = "room '" .. tostring(room:getName()) .. "'" } }, 1, 0
-                    h.legStarted, h.plan.room = nil, nil
-                    startLeg(zombie, h, "got inside on the way")
-                else
-                    Zombies.sleep(zombie, "arrived: got inside on the way")
-                end
+            elseif not busy and leg.approach and insideOf(zombie, h.plan.def) then
+                -- in the building already, through another open window: straight on to the room
+                nextLeg(zombie, h, "got inside on the way", #h.plan.legs)
             elseif now > h.deadline then
                 giveUp(zombie, h, string.format("walking for over %.0f s", Zombies.MAX_TRIP_MS / 1000))
             elseif now - h.progressAt > allowance then
@@ -724,7 +733,9 @@ local function updateHoming()
                 -- closed window or door the pathfinder routed it through (test 7: around the police station
                 -- and up to its closed front window). From the second one on: break through.
                 h.hijacks = (h.hijacks or 0) + 1
-                if h.hijacks > Zombies.MAX_HIJACKS then
+                if leg.approach and h.hijacks > Zombies.MAX_RETRIES then
+                    nextLeg(zombie, h, "cannot get right in front of it")
+                elseif h.hijacks > Zombies.MAX_HIJACKS then
                     legFailed(zombie, h, "path replaced by wandering " .. h.hijacks .. " times")
                 else
                     local how = (h.hijacks >= 2 and breakThrough(leg)) and ", breaking through" or ""
@@ -742,6 +753,9 @@ local function updateHoming()
                     -- stuck: most likely in front of a closed window or door the path goes through
                     local how = breakThrough(leg) and ", breaking through" or ""
                     startLeg(zombie, h, "retry " .. h.retries .. " after " .. reason .. how)
+                elseif leg.approach then
+                    -- a crowd or something solid on that square: try to get in from here
+                    nextLeg(zombie, h, "cannot get right in front of it, " .. reason)
                 else
                     legFailed(zombie, h, reason)
                 end

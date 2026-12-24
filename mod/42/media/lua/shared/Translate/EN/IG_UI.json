@@ -131,7 +131,6 @@
     "IGUI_Hivelight_MapRefillOff": "Refill is off in the sandbox",
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
-    "IGUI_Hivelight_Check_99reserve": "1. By day come to the Louisville checkpoint and stop there. Panel, tab State, row In the reserve: remember the number.",
-    "IGUI_Hivelight_Check_99back": "2. Stay on the same spot until 23:00, fast-forward is fine. Look at In the reserve again: the number has dropped a lot.",
-    "IGUI_Hivelight_Check_99screams": "3. In a separate game: turn on the mod SMB They SEE You. By day stand 5 minutes 15-20 tiles from houses with sleeping zombies: nobody screams inside."
+    "IGUI_Hivelight_Check_100reserve": "1. By day come to the Louisville checkpoint and stop there. Panel, tab State, row In the reserve: remember the number.",
+    "IGUI_Hivelight_Check_100back": "2. Stay on the same spot until 23:00, fast-forward is fine. Look at In the reserve again: the number has dropped a lot."
 }

@@ -140,6 +140,6 @@
     "IGUI_Hivelight_MapRefillOff": "Refill is off in the sandbox",
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
-    "IGUI_Hivelight_Check_101row": "1. Panel, tab State: there is a row Oddities. In a new game it says none.",
-    "IGUI_Hivelight_Check_101week": "2. Play as usual for a few game days, without cheats. Now and then look at the row Oddities; the mod writes down what it finds by itself."
+    "IGUI_Hivelight_Check_102roof": "1. By day come back to the hotel and the bar where you were eaten. Nobody should sleep on the roofs.",
+    "IGUI_Hivelight_Check_102week": "2. Play on as usual, without cheats. Now and then look at the row Oddities on the tab State."
 }

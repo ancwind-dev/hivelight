@@ -647,7 +647,7 @@ local function freeSquareIn(room, stack)
         local sq = cell:getGridSquare(r:getX() + ZombRand(math.max(1, r:getW())), r:getY() + ZombRand(math.max(1, r:getH())), z)
         if sq then
             loaded = true
-            if sq:getBuilding() and sq:getRoom() then
+            if sq:getBuilding() and sq:getRoom() and not H.openSky(sq) then
                 if H.emptySquare(sq) then return sq end
                 if stack and stackable(sq) then return sq, nil, true end
             end
@@ -660,9 +660,31 @@ end
 -- edge (pillars, voids between walls, sealed spaces; the maps often call them "empty"). Test 43 put
 -- 166 zombies into such rooms; the tester saw one inside a solid pillar. They are never nests.
 -- Cached: open for good, sealed for SEALED_MS (a player may break a wall). nil while not loaded.
+-- A room of an upper floor that is all roof or balcony (H.openSky) is no nest either and is kept here too.
 Nests.SEALED_MS = 10 * 60 * 1000
 local sealedRooms = {}          -- RoomDef id -> { open = bool, untilMs }
 local SIDES = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+
+-- Is every tile of this room open to the sky? false at the first covered one (nearly always the first
+-- looked at); nil while some of it may not be loaded.
+local function roofless(room, rects, n)
+    local z = room:getZ()
+    if z <= 0 then return false end
+    local cell, missing = getCell(), false
+    for i = 0, n - 1 do
+        local r = rects:get(i)
+        for x = r:getX(), r:getX() + math.max(1, r:getW()) - 1 do
+            for y = r:getY(), r:getY() + math.max(1, r:getH()) - 1 do
+                local sq = cell:getGridSquare(x, y, z)
+                if not sq then missing = true
+                elseif not H.openSky(sq) then return false end
+            end
+        end
+    end
+    if missing then return nil end
+    return true
+end
+
 function Nests.roomSealed(room)
     local key = room:getIDString()
     local c = sealedRooms[key]
@@ -671,6 +693,14 @@ function Nests.roomSealed(room)
     local rects = room:getRects()
     local n = rects and rects:size() or 0
     if n == 0 then return nil end
+    local bare = roofless(room, rects, n)
+    if bare == nil then return nil end
+    if bare then
+        sealedRooms[key] = { open = false, untilMs = now + Nests.SEALED_MS }
+        Nests.stats.sealed = (Nests.stats.sealed or 0) + 1
+        H.debug("nest", string.format("room '%s' (%s) is open to the sky (a roof or a balcony): never a nest", tostring(room:getName()), key))
+        return true
+    end
     local cell, z = getCell(), room:getZ()
     for i = 0, n - 1 do
         local r = rects:get(i)
@@ -815,7 +845,7 @@ local function refillSquareIn(room, def)
             local sq = cell:getGridSquare(r:getX() + s % w, r:getY() + math.floor(s / w), z)
             if sq and sq:getRoom() then
                 if why == "not loaded" then why = "no empty square" end
-                if H.emptySquare(sq) then
+                if H.emptySquare(sq) and not H.openSky(sq) then
                     if not refillUnseen(sq, def) then
                         why = "in sight"
                     elseif not placeAllowed(sq) then

@@ -420,12 +420,13 @@ local function drivingPast(zombie, minTiles)
 end
 
 -- Indoors, but in a room with no way in or out (Nests.roomSealed): the game spawns zombies there too,
--- and older versions put them there (test 43, a zombie inside a pillar). Handled like one outdoors.
+-- and older versions put them there (test 43, a zombie inside a pillar). Handled like one outdoors. The same
+-- for a tile with nothing above it: a roof or a balcony the map calls a room (H.openSky, test 101).
 local function inSealedRoom(zombie)
     local sq = zombie:getCurrentSquare()
     local room = sq and sq:getRoom()
     local def = room and room:getRoomDef()
-    return def ~= nil and H.Nests.roomSealed(def) == true
+    return def ~= nil and (H.openSky(sq) or H.Nests.roomSealed(def) == true)
 end
 local function properlyIndoors(zombie)
     return indoors(zombie) and not inSealedRoom(zombie)
@@ -436,7 +437,8 @@ local function recheck(zombie, d, phase, now)
     if indoors(zombie) then
         if not inSealedRoom(zombie) then return end
         if instantAllowed(d, now) and H.unwatched(zombie:getCurrentSquare()) then
-            placeOrWait(zombie, d, now, "asleep in a room with no way in or out")
+            placeOrWait(zombie, d, now, H.openSky(zombie:getCurrentSquare()) and "asleep on a roof"
+                or "asleep in a room with no way in or out")
         end
         return
     end

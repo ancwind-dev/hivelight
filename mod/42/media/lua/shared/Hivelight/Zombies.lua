@@ -208,7 +208,7 @@ local function wallSquareNear(sq, r)
             for dy = -k, k do
                 if math.abs(dx) == k or math.abs(dy) == k then
                     local n = cell:getGridSquare(sq:getX() + dx, sq:getY() + dy, sq:getZ())
-                    if n and n:getRoom() == room and H.emptySquare(n) and facingFor(n)
+                    if n and n:getRoom() == room and H.emptySquare(n) and facingFor(n) and not H.openSky(n)
                         and (k > 1 or not sq:isBlockedTo(n)) then
                         return n
                     end
@@ -283,7 +283,7 @@ function Zombies.spreadOut(zombie)
             for dy = -r, r do
                 if math.abs(dx) == r or math.abs(dy) == r then
                     local n = cell:getGridSquare(sq:getX() + dx, sq:getY() + dy, sq:getZ())
-                    if n and n:getRoom() == room and n:getBuilding() == building and H.emptySquare(n)
+                    if n and n:getRoom() == room and n:getBuilding() == building and H.emptySquare(n) and not H.openSky(n)
                         and (r > 1 or not sq:isBlockedTo(n)) then
                         putOn(zombie, n)
                         return true

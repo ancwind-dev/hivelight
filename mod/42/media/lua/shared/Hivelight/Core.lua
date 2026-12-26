@@ -363,6 +363,22 @@ function H.emptySquare(sq, except)
     return n == 1 and except ~= nil and list:get(0) == except
 end
 
+-- An upper floor with nothing above it on any level: a roof, a balcony, a floor whose roof is gone. The map
+-- draws rooms there too (test 101: the porch roof of a bar near Louisville is the room 'bar' of level 1,
+-- the author saw eight sleepers standing on it). The ground floor is not asked: a ruin has walls at least.
+function H.openSky(sq)
+    if not sq then return false end
+    local z = sq:getZ()
+    if z <= 0 then return false end
+    local chunk, cell = sq:getChunk(), getCell()
+    if not chunk or not cell then return false end
+    for level = z + 1, chunk:getMaxLevel() do
+        local up = cell:getGridSquare(sq:getX(), sq:getY(), level)
+        if up and up:getObjects():size() > 0 then return false end
+    end
+    return true
+end
+
 -- Distance to the nearest player (math.huge if none).
 function H.nearestPlayerDist(x, y)
     local best = math.huge

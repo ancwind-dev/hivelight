@@ -1,7 +1,7 @@
 -- Oddities: the mod looks for its own strange cases near the players and counts them, so a long ordinary
 -- game shows what nobody was looking for. Only while the detailed log is on (sandbox "Debug log" or -debug).
 --   stuck    walks by the mod's order and stays on one spot (breaking a door or window does not count)
---   outside  asleep on the street by day
+--   outside  asleep on the street, or on a roof (H.openSky), by day
 --   double   two sleepers on one tile
 --   awake    awake on the street by day for no reason the mod knows
 -- A case counts once, when it has lasted AFTER_MS of unpaused real time, and again only after it was gone
@@ -89,9 +89,10 @@ local function look()
             if not sq or not d then
                 -- not loaded, or not looked at yet
             elseif z:isUseless() then
-                if light and not sq:getBuilding() then
+                local roof = sq:getBuilding() ~= nil and H.openSky(sq)
+                if light and (roof or not sq:getBuilding()) then
                     found["outside:" .. id] = { kind = "outside", x = x, y = y, text = function()
-                        return "asleep on the street (" .. tostring(d.waitAsleep and "waits for a room" or d.sleepReason or d.state) .. ") | "
+                        return "asleep on " .. (roof and "a roof" or "the street") .. " (" .. tostring(d.waitAsleep and "waits for a room" or d.sleepReason or d.state) .. ") | "
                             .. H.describe(z)
                     end }
                 end

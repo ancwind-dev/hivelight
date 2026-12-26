@@ -79,6 +79,7 @@ H.LOG_LEGEND = {
     "[compat]   integrations with other mods: enabled, and what they reported",
     "[menu]     what the tester clicked in the debug panel or menu",
     "[check]    the checklist of the debug panel: what the tester marked as working or wrong",
+    "[odd]      a strange case the mod noticed itself, once per case: stuck, outside, double, awake (also in oddities.txt)",
     "[mark]     the tester pressed \"Mark in the log\": something looked strange here and now",
 }
 

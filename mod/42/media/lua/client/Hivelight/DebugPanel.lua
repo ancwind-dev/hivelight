@@ -24,7 +24,7 @@ local Panel = {
     -- change that needs a look in the game, and give the tester the same steps in the chat: a list that did
     -- not match confused them twice. New ids each round (the marks are kept by id). Waiting for a later
     -- round: docs/TESTING.md.
-    CHECKS = {},
+    CHECKS = { "101row", "101week" },
     CHECK_FILE = "checklist.txt",
 }
 H.DebugPanel = Panel
@@ -181,6 +181,20 @@ local function hiveRow()
     return { T("RowHive"), hiveText or "-" }
 end
 
+-- What the mod noticed itself (Oddities.lua): how many cases, which, and where the newest one was.
+local function oddRows()
+    local session, total = H.Oddities.totals()
+    if session == 0 then return { { T("RowOdd"), total == 0 and T("No") or T("OddNone", tostring(total)), GOOD } } end
+    local kinds = {}
+    for _, kind in ipairs(H.Oddities.KINDS) do
+        local n = H.Oddities.session[kind]
+        if n then kinds[#kinds + 1] = T("Odd_" .. kind) .. " " .. n end
+    end
+    local last = H.Oddities.last
+    return { { T("RowOdd"), T("Odd", tostring(session), tostring(total)) .. ": " .. table.concat(kinds, ", "), WAIT },
+        { T("RowOddLast"), T("OddLast", last.when, T("Odd_" .. last.kind), last.x .. "," .. last.y), WAIT } }
+end
+
 local function stateRows()
     local c = Debug.census()
     local rows = { phaseRow(), timeRow(), weatherRow() }
@@ -209,6 +223,9 @@ local function stateRows()
     end
     table.sort(where)
     add("RowErrors", n == 0 and T("No") or n .. ": " .. table.concat(where, ", "), n == 0 and GOOD or BAD)
+    if H.Oddities then
+        for _, row in ipairs(oddRows()) do rows[#rows + 1] = row end
+    end
     add("RowLog", tostring(H.Log.name or "-"))
     return rows
 end
@@ -269,7 +286,7 @@ local function tabs()
     if H.Refill then zombies[#zombies + 1] = { "buttons", { "RefillNow", Debug.refillNow } } end
 
     local out = {
-        { "TabState", { { "rows", stateRows, 16 } } },
+        { "TabState", { { "rows", stateRows, 20 } } },
         { "TabTests", {
             { "note", "TestsNote" },
             { "test", "TestAll", "all" }, { "test", "TestSleep", "sleep" }, { "test", "TestWake", "wake" },

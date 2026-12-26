@@ -25,6 +25,15 @@
     "IGUI_Hivelight_RowOptions": "Настройки",
     "IGUI_Hivelight_RowCost": "Нагрузка мода",
     "IGUI_Hivelight_RowErrors": "Ошибки мода",
+    "IGUI_Hivelight_RowOdd": "Странности",
+    "IGUI_Hivelight_RowOddLast": "Последняя",
+    "IGUI_Hivelight_OddNone": "в этот раз нет, за всё сохранение %1",
+    "IGUI_Hivelight_Odd": "%1, за всё сохранение %2",
+    "IGUI_Hivelight_OddLast": "%1, %2, место %3",
+    "IGUI_Hivelight_Odd_stuck": "застрял на месте",
+    "IGUI_Hivelight_Odd_outside": "спит на улице",
+    "IGUI_Hivelight_Odd_double": "двое на одной клетке",
+    "IGUI_Hivelight_Odd_awake": "не спит днём без причины",
     "IGUI_Hivelight_RowLog": "Файл лога",
     "IGUI_Hivelight_Phase_day": "День",
     "IGUI_Hivelight_Phase_dusk": "Сумерки",
@@ -130,5 +139,7 @@
     "IGUI_Hivelight_MapDied": "Убито зомби: %1",
     "IGUI_Hivelight_MapRefillOff": "Заселение выключено в песочнице",
     "IGUI_Hivelight_MapRefillIn": "Заселится не раньше чем через %1 игровых ч",
-    "IGUI_Hivelight_MapRefillDue": "Пора заселять: днём, когда вы неподалёку"
+    "IGUI_Hivelight_MapRefillDue": "Пора заселять: днём, когда вы неподалёку",
+    "IGUI_Hivelight_Check_101row": "1. Панель, вкладка «Состояние»: есть строка «Странности». В новой игре там «нет».",
+    "IGUI_Hivelight_Check_101week": "2. Поиграйте несколько игровых дней как обычно, без читов. Иногда смотрите на строку «Странности»: что мод найдёт, он запишет сам."
 }

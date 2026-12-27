@@ -549,8 +549,12 @@ local function toNest(zombie, d, phase, now)
         return
     end
     -- dawn: zombies a player can see set off at once (they walk, and need the whole transition: test 13,
-    -- fast-forwarded dawn, 82 still walking home in view in daytime); unseen ones at their jitter
-    if phase == Phase.DAWN and Phase.progress(Phase.DAWN) < d.jitter and H.unwatched(zombie:getCurrentSquare()) then return end
+    -- fast-forwarded dawn, 82 still walking home in view in daytime); unseen ones at their jitter. One asleep
+    -- already (loaded so, or waiting for a room) does not wait: it only stood asleep in the street until the
+    -- player came close enough to see it, and then it could not be moved (test 102: 50 of 95 at one dawn).
+    -- Nor does one just stood up to be moved (standUpFirst takes the sleep flag off)
+    if phase == Phase.DAWN and not zombie:isUseless() and not d.standUntil and Phase.progress(Phase.DAWN) < d.jitter
+        and H.unwatched(zombie:getCurrentSquare()) then return end
     if zombie:getTarget() then
         countOnce(d, "busy chasing")
         return

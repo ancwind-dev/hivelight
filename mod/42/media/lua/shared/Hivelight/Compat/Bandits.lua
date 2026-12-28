@@ -16,7 +16,7 @@
 -- that becomes a bandit while Hivelight walks it is let go (Zombies homing loop re-checks the filter).
 -- And the flag is put back on our sleepers before their next update. OnZombieUpdate runs after the
 -- zombie's own update; our handler puts it back if it runs after Bandits'. Test 24: it often runs before
--- (Chad Optimizer's dispatcher keeps its own handler order), 17 000 restores per 10 game minutes and
+-- (another mod's event dispatcher may keep its own handler order), 17 000 restores per 10 game minutes and
 -- still 10 000 a minute caught by Brain. So every sleeper seen asleep in our handler is checked again in
 -- OnTick, which the game runs after all zombies are updated (IngameState: IsoWorld.update, then
 -- onTick). Brain catches the rest (a sleeper with the flag off that stands still is put back to

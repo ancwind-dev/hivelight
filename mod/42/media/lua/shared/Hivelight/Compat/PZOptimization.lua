@@ -39,6 +39,18 @@
 --     WorldSoundManager and LuaEventManager unchanged. Events passed on from a worker keep their arguments
 --     (issue #89; OnZombieUpdate could get nil). simSlice no longer freezes the game (20261220-1137). New door,
 --     barricade and curtain overrides only touch sounds, off by default (bugFixes, sound3d).
+--   * b42.23.0-20261223-1406 to 20261228-1449 (source compared 2026-12-28):
+--     calmZombies (off by default, on in its preset "All optimizations"; single player): an unseen zombie
+--     without a target or a 3D model that stands or wanders leaves the per-frame loops, idle ones update about
+--     once a second. It stays in getZombieList and on its square, so Brain sees it. pathToLocation, pathToSound,
+--     changeState, setTarget and setHealth bring it back the next frame; setUseless, setX / setY and teleportTo
+--     do not, so one we move or put to sleep is judged by its old place for up to a second. Harmless: we move
+--     only unseen ones, and noise reaches sleepers through OnWorldSound (Wake.lua), not through its rows.
+--     Sitting zombies are never calm.
+--     simRateHz (60) is in that preset too since 20261227-2153, extraFrames caps steps at 240: OnTick then runs
+--     once per step. We time by the real clock.
+--     pathAnswerMs (off, not in the preset): crowds get their paths sooner, a woken hive reaches the player sooner.
+--     conditionDirect (on) reads isSitAgainstWall, isMoving and others directly, with the same answers.
 -- So nothing to change: this module writes its settings to the log, so a test log can be read right, and
 -- warns about the two that would hurt us.
 
@@ -46,7 +58,7 @@ require "Hivelight/Compat"
 local H = Hivelight
 
 -- Without PZ_Optimization the method is missing: look it up first, never call nil. A caught call to nil
--- still shows in the game's error list (2026-12-17, game reinstalled with Chad Optimizer only, 2 errors at
+-- still shows in the game's error list (2026-12-17, game reinstalled without PZ_Optimization, 2 errors at
 -- start).
 local function option(key)
     local perf = getPerformance and getPerformance()
@@ -61,7 +73,8 @@ local KEYS = { "luaZombieLod", "luaZombieHz", "luaZombieLodNear", "luaZombieBudg
     "luaZombieExempt", "luaZombieDirtySkip", "entityUpdateParallel", "entityUpdateLuaReplay", "zombieSimLodTiles",
     "zombieLadder", "zombieLateApply", "entityUpdateAlerted", "zombieCheckSpread", "luaTickHz", "luaTickAdaptive",
     "luaTickCheapUs", "luaTickMaxStaleFrames", "luaTickModsEveryFrame", "luaTickModsCapped", "simSlice",
-    "dsFast", "loops", "branches", "luaLoadStream", "ragdollMelee", "ragdollMeleeAtBlow" }
+    "dsFast", "loops", "branches", "luaLoadStream", "ragdollMelee", "ragdollMeleeAtBlow",
+    "calmZombies", "simRateHz", "extraFrames", "pathAnswerMs", "conditionDirect", "frameWorkersFewCores", "lightEngine" }
 
 H.Compat.define({
     id = "PZOptimization",

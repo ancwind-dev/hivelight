@@ -45,7 +45,6 @@ description=[h2]Compatibility[/h2]
 description=Hivelight changes no vanilla files and does not override vanilla functions.
 description=[list]
 description=[*] [b]Spawn Selector[/b]: supported. Zombies around the spot you pick go to their nests, and none are moved where Spawn Selector clears them.
-description=[*] [b]Chad Optimizer[/b]: works together, checked with its zombie and sound optimizations on.
 description=[*] [b]PZ_Optimization[/b]: works together.
 description=[*] [b]Bandits V2[/b]: bandits are left alone, and their bases are not used as nests.
 description=[*] [b]SMB They SEE You[/b]: sleeping sprinters do not scream from their nests.

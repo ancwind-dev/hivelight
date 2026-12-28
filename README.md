@@ -20,7 +20,8 @@ docs/                     plan, architecture, how to write compatibility modules
 workshop/                 workshop.txt (Workshop page, English), description_ru.txt (Russian page text, pasted on Steam by hand), preview.png
 tools/LuaCheck.java       Lua check with the game's own compiler: syntax + unknown globals (run by deploy.ps1)
 tools/lua-globals.txt     globals the mod may use; anything else fails the check
-tools/make_art.py         placeholder poster, icon and Workshop preview (Python + Pillow)
+art/                      the author's poster, icon and Workshop preview (sources, copied into mod/ and workshop/)
+tools/make_art.py         old placeholder art; do not run, it overwrites the author's art
 deploy.ps1                check Lua, copy to Zomboid\mods (or -Workshop to stage an upload)
 ```
 

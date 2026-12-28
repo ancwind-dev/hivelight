@@ -140,6 +140,7 @@
     "IGUI_Hivelight_MapRefillOff": "Refill is off in the sandbox",
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
-    "IGUI_Hivelight_Check_103dawn": "1. In the morning, at about 06:45, walk or drive to a place you have not been to that day. Nobody should sleep on the street; wanderers may be there.",
-    "IGUI_Hivelight_Check_103week": "2. Play on as usual, without cheats. Now and then look at the row Oddities on the tab State."
+    "IGUI_Hivelight_Check_104drive": "1. Drive by day through the same streets of Louisville as last time, 5 minutes. Nobody should sleep on the road; the short jerks every 10 seconds should be gone.",
+    "IGUI_Hivelight_Check_104dawn": "2. In the morning, at about 06:45, walk or drive to a place you have not been to that day. Nobody should sleep on the street; wanderers may be there.",
+    "IGUI_Hivelight_Check_104week": "3. Play on as usual, without cheats. Now and then look at the row Oddities on the tab State."
 }

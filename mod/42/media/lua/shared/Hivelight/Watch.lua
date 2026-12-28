@@ -277,7 +277,8 @@ Events.OnTick.Add(function()
         H.try("watch census", census)
         H.Perf.add("log watch", now)
     end
-    if now - lastSummary >= Watch.SUMMARY_MS then
+    -- (never in the tick of the snapshot and the census)
+    if lastSnap ~= now and now - lastSummary >= Watch.SUMMARY_MS then
         lastSummary = now
         H.try("watch summary", summary)
         H.Perf.add("log watch", now)

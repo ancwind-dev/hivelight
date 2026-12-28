@@ -107,8 +107,10 @@ local function takeOut(zombie, why)
         Hibernate.stats.dropped = Hibernate.stats.dropped + 1
     end
     Hibernate.stats.put = Hibernate.stats.put + 1
-    H.debug("hibernate", string.format("%s leaves the world until dusk (%s), %d waiting | %s | ", H.zid(zombie),
-        tostring(why), #list, Snapshot.text(rec.s)) .. H.describe(zombie))
+    if H.Log.verbose() then
+        H.debug("hibernate", string.format("%s leaves the world until dusk (%s), %d waiting | %s | ", H.zid(zombie),
+            tostring(why), #list, Snapshot.text(rec.s)) .. H.describe(zombie))
+    end
     zombie:removeFromWorld()
     zombie:removeFromSquare()
 end
@@ -137,6 +139,7 @@ function Hibernate.flush()
     nearQueue = drain(nearQueue, start, Hibernate.FLUSH_NEAR_BUDGET_MS)
     -- the rest: at least one a tick, as before
     queue = drain(queue, getTimestampMs(), Hibernate.FLUSH_BUDGET_MS)
+    H.Perf.addInside("into the reserve", start)
 end
 
 function Hibernate.queued() return #queue + #nearQueue end
@@ -189,9 +192,11 @@ local function wakeSlice(now)
             if zombie then
                 Hibernate.stats.back = Hibernate.stats.back + 1
                 if H.Brain then H.Brain.count("back from hibernation") end
-                H.debug("hibernate", string.format("back at %d,%d,%d after %.1f game hours | %s | ", r.x, r.y, r.z,
-                    getGameTime():getWorldAgeHours() - (r.t or 0), r.s and Snapshot.text(r.s) or "no snapshot (old record)")
-                    .. H.describe(zombie))
+                if H.Log.verbose() then
+                    H.debug("hibernate", string.format("back at %d,%d,%d after %.1f game hours | %s | ", r.x, r.y, r.z,
+                        getGameTime():getWorldAgeHours() - (r.t or 0), r.s and Snapshot.text(r.s) or "no snapshot (old record)")
+                        .. H.describe(zombie))
+                end
             else
                 H.debug("hibernate", string.format("could not bring back the zombie at %d,%d,%d: %s", r.x, r.y, r.z,
                     tostring(err)))

@@ -2,7 +2,8 @@
 -- Every other Hivelight file starts with  require "Hivelight/Core".
 --
 -- Logging
---   H.info(cat, ...)   always: console.txt and the Hivelight log file
+--   H.info(cat, ...)   always: the Hivelight log file, and console.txt but for the lines about single
+--                      zombies (Log.FILE_ONLY)
 --   H.warn(cat, ...)   always: console.txt and the Hivelight log file
 --   H.debug(cat, ...)  log file only, when verbose (game started with -debug, or sandbox "Debug log" on)
 --   H.trace(cat, ...)  same as debug; for high-volume lines (snapshots, per-step progress)
@@ -19,7 +20,7 @@ Hivelight = Hivelight or {}
 local H = Hivelight
 
 H.MOD_ID = "Hivelight"
-H.VERSION = "0.9.2"
+H.VERSION = "0.9.3"
 
 -- Sides. In singleplayer isClient() and isServer() are both false and this one Lua state is both sides.
 -- MP clients also load media/lua/server, so server files must check H.isAuthority() themselves.
@@ -82,6 +83,10 @@ H.LOG_LEGEND = {
     "[odd]      a strange case the mod noticed itself, once per case: stuck, outside, double, awake (also in oddities.txt)",
     "[mark]     the tester pressed \"Mark in the log\": something looked strange here and now",
 }
+
+-- Not copied to the console: lines about single zombies. One line there takes the game ~2 ms (test 103, a
+-- car in Louisville: 14-16 [street] lines in one tick were jerks of 34-37 ms, none was 1 ms).
+Log.FILE_ONLY = { street = true, homing = true, nest = true, thump = true, wake = true, net = true }
 
 local function join(...)
     local parts = {}
@@ -168,7 +173,7 @@ function Log.write(level, cat, ...)
     local text = join(...)
     local line = stamp() .. " " .. clock() .. " " .. level .. " [" .. tostring(cat) .. "] " .. text
     writeLine(line)
-    if level == "INFO " or level == "WARN " then
+    if level == "WARN " or (level == "INFO " and not Log.FILE_ONLY[cat]) then
         print("[Hivelight] " .. (level == "WARN " and "WARN " or "") .. "[" .. tostring(cat) .. "] " .. text)
     end
 end
@@ -425,10 +430,16 @@ function H.describe(zombie)
         .. (H.isMultiplayer() and (" remote=" .. tostring(zombie:isRemoteZombie())) or "")
 end
 
+-- The same for lines written only with the debug log on: H.debug drops the line, but its text was still
+-- put together (a dozen calls into the game for every zombie moved).
+function H.describeDebug(zombie)
+    return Log.verbose() and H.describe(zombie) or ""
+end
+
 -- Perf: real time each part of Hivelight takes, for the summary line (test 14: the author saw the FPS
 -- drop and we could not tell how much of it was us). Millisecond clock: a single call reads 0 or 1 ms,
 -- but the sum over thousands of calls is right on average.
-local Perf = { parts = {}, ticks = 0, since = getTimestampMs() }
+local Perf = { parts = {}, inside = {}, ticks = 0, since = getTimestampMs() }
 H.Perf = Perf
 function Perf.add(name, t0)
     local dt = getTimestampMs() - t0
@@ -439,6 +450,15 @@ function Perf.add(name, t0)
     end
     p.sum, p.calls = p.sum + dt, p.calls + 1
     if dt > p.max then p.max = dt end
+end
+-- a share of a part counted already (what Brain's time goes to): shown, not added to the total
+function Perf.addInside(name, t0)
+    local p = Perf.inside[name]
+    if not p then
+        p = { sum = 0, calls = 0 }
+        Perf.inside[name] = p
+    end
+    p.sum, p.calls = p.sum + getTimestampMs() - t0, p.calls + 1
 end
 -- wrap fn so its time is counted under name (errors still go through H.try)
 function Perf.wrap(name, fn)
@@ -464,7 +484,13 @@ function Perf.take()
     local text = string.format("%.0f ticks/s, Hivelight %.2f ms/tick, %.1f %% of the time: ", ticks / secs, total / ticks,
         total / secs / 10)
         .. (#parts > 0 and table.concat(parts, ", ") or "nothing")
-    Perf.parts, Perf.ticks, Perf.since = {}, 0, now
+    local inside = {}
+    for name, p in pairs(Perf.inside) do
+        inside[#inside + 1] = string.format("%s %d ms in %d", name, p.sum, p.calls)
+    end
+    table.sort(inside)
+    if #inside > 0 then text = text .. " | of brain: " .. table.concat(inside, ", ") end
+    Perf.parts, Perf.inside, Perf.ticks, Perf.since = {}, {}, 0, now
     Perf.last, Perf.lastMs, Perf.lastShare = text, total / ticks, total / secs / 10
     return text
 end

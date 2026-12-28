@@ -338,7 +338,7 @@ local function placeOrWait(zombie, d, now, why)
     if spent >= 5 then
         count("slow moves (5 ms or more)")
         H.debug("perf", string.format("slow move into a nest: %d ms, %s%s | ", spent, done and "placed" or "no room: ",
-            done and "" or tostring(reason)) .. H.describe(zombie))
+            done and "" or tostring(reason)) .. H.describeDebug(zombie))
     end
     d.counted = nil
     -- no room at all: out of the world until dusk (Hibernate.lua), never in the start grace (the world is
@@ -393,7 +393,7 @@ local function placeOrWait(zombie, d, now, why)
     if (d.placeTries or 0) > 0 and (d.placeTries == 1 or d.placeTries % 10 == 0) then
         count("no free room yet, asleep where it stands")
         H.debug("place", H.zid(zombie) .. " no room to move into (try " .. d.placeTries .. "): " .. tostring(reason)
-            .. ", asleep where it stands | " .. H.describe(zombie))
+            .. ", asleep where it stands | " .. H.describeDebug(zombie))
     end
     return true
 end
@@ -464,7 +464,7 @@ local function recheck(zombie, d, phase, now)
         return
     end
     count("woken for a better nest")
-    H.debug("brain", "phase " .. phase .. ": asleep outdoors (" .. tostring(d.sleepReason) .. "), open building found | " .. H.describe(zombie))
+    H.debug("brain", "phase " .. phase .. ": asleep outdoors (" .. tostring(d.sleepReason) .. "), open building found | " .. H.describeDebug(zombie))
     Zombies.walkPlan(zombie, plan, "phase " .. phase .. ", better nest")
 end
 
@@ -529,7 +529,7 @@ local function toNest(zombie, d, phase, now)
         Zombies.stopMoving(zombie)
         count("game start: saw a player before Brain reached it, forgets them")
         if H.Log.verbose() then
-            H.debug("brain", "game start: chasing before Brain reached it, not close: forgets the player | " .. H.describe(zombie))
+            H.debug("brain", "game start: chasing before Brain reached it, not close: forgets the player | " .. H.describeDebug(zombie))
         end
     end
     if d.wokenUntil then
@@ -620,7 +620,7 @@ local function toNest(zombie, d, phase, now)
     d.placeDone = true      -- seen awake: it walks, and StartInNests no longer applies to it
     if not canStart() then return end
     count("walking to a nest (in sight)")
-    H.debug("brain", "phase " .. phase .. ": to nest on foot, a player can see it (was " .. tostring(d.state) .. ") | " .. H.describe(zombie))
+    H.debug("brain", "phase " .. phase .. ": to nest on foot, a player can see it (was " .. tostring(d.state) .. ") | " .. H.describeDebug(zombie))
     Zombies.apply(zombie, "nest", "phase " .. phase)
 end
 
@@ -669,7 +669,7 @@ local function toStreet(zombie, d, phase, now)
             return
         end
         count("no unseen street tile, walking out")
-        H.debug("place", H.zid(zombie) .. " cannot move out: " .. tostring(reason) .. " | " .. H.describe(zombie))
+        H.debug("place", H.zid(zombie) .. " cannot move out: " .. tostring(reason) .. " | " .. H.describeDebug(zombie))
     end
     if inside and not canStart() then return end
     if d.state == "sleep" or d.state == "homing" then
@@ -678,7 +678,7 @@ local function toStreet(zombie, d, phase, now)
     end
     if inside then
         count("walking out (in sight)")
-        H.debug("brain", "phase " .. phase .. ": leaving the building on foot | " .. H.describe(zombie))
+        H.debug("brain", "phase " .. phase .. ": leaving the building on foot | " .. H.describeDebug(zombie))
         Zombies.apply(zombie, "leave", "phase " .. phase)
     else
         count("released outdoors")
@@ -727,7 +727,7 @@ function Brain.thinkOne(zombie, d, phase, now)
             count("adopted asleep outdoors")
         end
         if H.Log.verbose() then
-            H.trace("brain", "adopting a zombie loaded asleep " .. (indoors(zombie) and "indoors" or "outdoors") .. " | " .. H.describe(zombie))
+            H.trace("brain", "adopting a zombie loaded asleep " .. (indoors(zombie) and "indoors" or "outdoors") .. " | " .. H.describeDebug(zombie))
         end
     end
     -- Asleep indoors on a tile another zombie holds: one steps off, unseen (Zombies.unstack, test 71)
@@ -753,7 +753,7 @@ function Brain.thinkOne(zombie, d, phase, now)
         local st = tostring(zombie:getCurrentStateName())
         if zombie:getTarget() or string.find(st, "Lunge") or string.find(st, "Attack") then
             count("woken outside Hivelight (another mod)")
-            H.debug("brain", "asleep in our data but awake and after someone (" .. st .. "): woken outside Hivelight | " .. H.describe(zombie))
+            H.debug("brain", "asleep in our data but awake and after someone (" .. st .. "): woken outside Hivelight | " .. H.describeDebug(zombie))
             Zombies.wake(zombie, "woken outside Hivelight (another mod)", "outside")
         else
             zombie:setUseless(true)
@@ -771,7 +771,7 @@ function Brain.thinkOne(zombie, d, phase, now)
             d.movedAsleep = (d.movedAsleep or 0) + 1
             count("asleep but moving (the game made it hear something), stopped")
             if d.movedAsleep == 1 or d.movedAsleep % 20 == 0 then
-                H.debug("brain", "asleep but moving (" .. st .. ", time " .. d.movedAsleep .. "), stopped | " .. H.describe(zombie))
+                H.debug("brain", "asleep but moving (" .. st .. ", time " .. d.movedAsleep .. "), stopped | " .. H.describeDebug(zombie))
             end
             Zombies.stopMoving(zombie)
         end

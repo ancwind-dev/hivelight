@@ -120,8 +120,8 @@ function Nests.cacheText()
     local st = Nests.stats
     local bad, now = 0, getTimestampMs()
     for _, b in pairs(badRooms) do if b.untilMs > now and b.why == "blocked" then bad = bad + 1 end end
-    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d), packed at once in a full area %d, to the reserve at once from a full area %d, rooms with no way in %d",
-        areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad, st.packedFast or 0, st.fullFast or 0, st.sealed or 0)
+    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d), packed at once in a full area %d, to the reserve at once from a full area %d, rooms with no way in %d, houses passed by at once %d",
+        areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad, st.packedFast or 0, st.fullFast or 0, st.sealed or 0, st.houseSkips or 0)
 end
 
 local function clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
@@ -590,10 +590,16 @@ Nests.OCCUPANCY_MS = 2000
 
 -- zombies per room (RoomDef id string), counted from the loaded zombie list, kept for OCCUPANCY_MS
 local occupancy, occupancyAt = {}, 0
+-- Houses where the search passes every room by without a look, for the first pass (the norm) and the second
+-- (overfilled): building or room order -> how many rooms for each reason, untilMs (when one of them may be
+-- looked at again). Until the next count rooms only fill up, so a full room stays full.
+-- Test 103, Louisville: every newcomer went through all rooms of 12-48 full houses again, twice.
+local fullHouses = { {}, {} }
 roomCounts = function()
     local now = getTimestampMs()
     if now - occupancyAt < Nests.OCCUPANCY_MS then return occupancy end
     occupancy, occupancyAt = {}, now
+    fullHouses = { {}, {} }
     local list = getCell():getZombieList()
     for i = 0, list:size() - 1 do
         local sq = list:get(i):getCurrentSquare()
@@ -918,23 +924,24 @@ end
 -- Many rooms: the nearest ROOM_SCAN. Test 37: Rosewood prison is one building 354 x 235 tiles; random
 -- rooms of it were mostly not loaded ("not loaded 16" of 16) and hundreds of sleepers waited in the yard
 -- while the cells next to them were loaded. Cached per building and 10-tile area for ROOM_ORDER_MS.
+-- Also returns what fullHouses knows this list by: the building's id for all its rooms, else the cached order.
 Nests.ROOM_SCAN = 48
 Nests.ROOM_ORDER_MS = 5000
 local roomOrders, roomOrderCount = {}, 0
 local function roomsFor(def, x, y)
     local rooms = def:getRooms()
     local n = rooms and rooms:size() or 0
-    if n == 0 then return {} end
+    if n == 0 then return {}, defKey(def) end
     local order = {}
     if n <= Nests.PLACE_ROOMS * 2 then
         local start = ZombRand(n)
         for k = 0, n - 1 do order[#order + 1] = rooms:get((start + k) % n) end
-        return order
+        return order, defKey(def)
     end
     local key = defKey(def) .. ":" .. math.floor(x / 10) .. ":" .. math.floor(y / 10)
     local now = getTimestampMs()
     local c = roomOrders[key]
-    if c and now - c.ms < Nests.ROOM_ORDER_MS then return c.order end
+    if c and now - c.ms < Nests.ROOM_ORDER_MS then return c.order, c end
     local all = {}
     for k = 0, n - 1 do
         local room = rooms:get(k)
@@ -946,8 +953,9 @@ local function roomsFor(def, x, y)
     for k = 1, math.min(Nests.ROOM_SCAN, #all) do order[k] = all[k].room end
     roomOrderCount = roomOrderCount + 1
     if roomOrderCount > 500 then roomOrders, roomOrderCount = {}, 0 end
-    roomOrders[key] = { ms = now, order = order }
-    return order
+    c = { ms = now, order = order }
+    roomOrders[key] = c
+    return order, c
 end
 
 -- Big hives (Hives.lua): a free square nobody sees in a hive near (x, y), up to the hive's norm. Any room of
@@ -1169,7 +1177,24 @@ roomSpotIn = function(x, y, ok, r, first, packed)
         for i = first, last do
             -- a big hive holds more per room, so it is overfilled less: as crowded as any house at most
             local limit = pass == 1 and 1 or (packed and math.huge or Hives.is(list[i].def) and Hives.OVERFILL or Nests.OVERFILL)
-            local order = roomsFor(list[i].def, x, y)
+            local known = not (packed and pass == 2) and fullHouses[pass] or nil
+            local house = known and known[defKey(list[i].def)]
+            local order, mark
+            if not house then
+                order, mark = roomsFor(list[i].def, x, y)
+                house = known and known[mark]
+            end
+            if house and now >= house.untilMs then house = nil end
+            if house then
+                full, sealed, blocked, unloaded = full + house.full, sealed + house.sealed, blocked + house.blocked, unloaded + house.unloaded
+                tried = tried + house.full + house.sealed + house.blocked + house.unloaded
+                Nests.stats.badRoomSkips = Nests.stats.badRoomSkips + house.blocked
+                Nests.stats.houseSkips = (Nests.stats.houseSkips or 0) + 1
+                order = {}
+            elseif not order then
+                order, mark = roomsFor(list[i].def, x, y)
+            end
+            local fullHere, sealedHere, blockedHere, unloadedHere, untilMs = 0, 0, 0, 0, math.huge
             -- only a look at a free square counts against PLACE_ROOMS: full rooms and rooms known to be
             -- not loaded are skipped for free, so a big building offers its nearest rooms with space
             local looks = 0
@@ -1180,18 +1205,21 @@ roomSpotIn = function(x, y, ok, r, first, packed)
                 tried = tried + 1
                 if (counts[key] or 0) >= Nests.roomCapacity(room) * limit then
                     full = full + 1
+                    fullHere = fullHere + 1
                 elseif sealedRooms[key] and not sealedRooms[key].open and now < sealedRooms[key].untilMs then
                     sealed = sealed + 1
+                    sealedHere, untilMs = sealedHere + 1, math.min(untilMs, sealedRooms[key].untilMs)
                 elseif badRooms[key] and now < badRooms[key].untilMs
                     and not (packed and pass == 2 and badRooms[key].why == "blocked") then
                     -- (a room with no empty tile is still tried when packing: its tiles may be shared)
                     -- skipped for the reason it failed last time (test 21: rooms not loaded yet were
                     -- reported to the next zombies as "no free square")
+                    untilMs = math.min(untilMs, badRooms[key].untilMs)
                     if badRooms[key].why == "blocked" then
-                        blocked = blocked + 1
+                        blocked, blockedHere = blocked + 1, blockedHere + 1
                         Nests.stats.badRoomSkips = Nests.stats.badRoomSkips + 1
                     else
-                        unloaded = unloaded + 1
+                        unloaded, unloadedHere = unloaded + 1, unloadedHere + 1
                     end
                 else
                     looks = looks + 1
@@ -1214,6 +1242,9 @@ roomSpotIn = function(x, y, ok, r, first, packed)
                                 or " (overfilled)") or ""), sq
                     end
                 end
+            end
+            if known and not house and looks == 0 then
+                known[mark] = { full = fullHere, sealed = sealedHere, blocked = blockedHere, unloaded = unloadedHere, untilMs = untilMs }
             end
         end
     end

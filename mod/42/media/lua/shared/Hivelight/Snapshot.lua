@@ -35,21 +35,28 @@ local function partList()
     return parts
 end
 
-local function digit(i) return string.sub(DIGITS, i + 1, i + 1) end
+local digits = {}
+for i = 0, #DIGITS - 1 do digits[i] = string.sub(DIGITS, i + 1, i + 1) end
 local function undigit(c) local i = string.find(DIGITS, c, 1, true) return i and i - 1 or 0 end
 
 -- "<part><level>" for every part with a level above 0, e.g. "8k9c" = Head 20/35, Neck 12/35.
+-- Runs over every part of every item of clothing (~500 calls into the game a zombie): kept short.
+local floor = math.floor
 local function levels(obj, getter)
-    local out = {}
-    for i, p in ipairs(partList()) do
-        local v = obj[getter](obj, p) or 0
+    local list, get, top, text = partList(), obj[getter], Snapshot.LEVELS, nil
+    for i = 1, #list do
+        local v = get(obj, list[i]) or 0
         if v > 0.001 then
-            local l = math.floor(math.min(v, 1) * Snapshot.LEVELS + 0.5)
-            if l < 1 then l = 1 end
-            out[#out + 1] = digit(i - 1) .. digit(l)
+            local l = floor((v < 1 and v or 1) * top + 0.5)
+            text = (text or "") .. digits[i - 1] .. digits[l < 1 and 1 or l]
         end
     end
-    return #out > 0 and table.concat(out) or nil
+    return text
+end
+-- blood: most clothes have none, the game says so in one call
+local function bloodLevels(obj)
+    if (obj:getTotalBlood() or 0) <= 0 then return nil end
+    return levels(obj, "getBlood")
 end
 
 local function setLevels(obj, setter, text)
@@ -63,11 +70,11 @@ end
 
 -- "<part>" for every part where the flag is set (holes, patches).
 local function flags(obj, getter)
-    local out = {}
-    for i, p in ipairs(partList()) do
-        if (obj[getter](obj, p) or 0) > 0 then out[#out + 1] = digit(i - 1) end
+    local list, get, text = partList(), obj[getter], nil
+    for i = 1, #list do
+        if (get(obj, list[i]) or 0) > 0 then text = (text or "") .. digits[i - 1] end
     end
-    return #out > 0 and table.concat(out) or nil
+    return text
 end
 
 local function setFlags(obj, setter, text)
@@ -155,7 +162,7 @@ local function clothingRecord(iv)
     r.tc = iv:getTextureChoice()
     local ci = iv:getClothingItem()
     if ci then r.d = nonEmpty(iv:getDecal(ci)) end
-    r.B = levels(iv, "getBlood")
+    r.B = bloodLevels(iv)
     r.D = levels(iv, "getDirt")
     if iv:getHolesNumber() > 0 then r.O = flags(iv, "getHole") end
     if iv:getBasicPatchesNumber() > 0 then r.P = flags(iv, "getBasicPatch") end
@@ -194,7 +201,7 @@ local function bodyRecord(hv)
         bm = nonEmpty(hv:getBeardModel()), bc = colour(hv:getBeardColor()),
         nh = colour(hv:getNaturalHairColor()), nb = colour(hv:getNaturalBeardColor()),
         bh = hv:getBodyHairIndex(), na = nonEmpty(hv:getNonAttachedHair()),
-        B = levels(hv, "getBlood"), D = levels(hv, "getDirt"), O = flags(hv, "getHole"),
+        B = bloodLevels(hv), D = levels(hv, "getDirt"), O = flags(hv, "getHole"),
     }
     local bv = hv:getBodyVisuals()
     if bv and bv:size() > 0 then

@@ -361,7 +361,7 @@ function Zombies.wake(zombie, reason, trigger)
         end
     end
     H.debug("zombie", "wake (" .. tostring(reason) .. "): useless " .. tostring(wasAsleep) .. " -> "
-        .. tostring(zombie:isUseless()) .. " | " .. H.describe(zombie))
+        .. tostring(zombie:isUseless()) .. " | " .. H.describeDebug(zombie))
     if trigger then watch(zombie, "woken: " .. tostring(trigger)) end
     if wasAsleep then Bus.emit("ZombieWake", zombie, trigger or reason or "phase") end
 end
@@ -616,7 +616,7 @@ local function checkPoses(now)
             local ok = zombie:isSitAgainstWall() and string.find(tostring(zombie:getCurrentStateName()), "Sitting") ~= nil
             H.debug("pose", H.zid(zombie) .. (ok and " sits: OK" or " does NOT sit")
                 .. ": sitAgainstWall " .. tostring(zombie:isSitAgainstWall()) .. ", onFloor " .. tostring(zombie:isOnFloor())
-                .. ", state " .. tostring(zombie:getCurrentStateName()) .. " | " .. H.describe(zombie))
+                .. ", state " .. tostring(zombie:getCurrentStateName()) .. " | " .. H.describeDebug(zombie))
             if H.Brain then H.Brain.count(ok and "pose check: sitting" or "pose check: NOT sitting") end
         end
     end
@@ -851,9 +851,12 @@ function Zombies.placeInNest(zombie, why, ok, mayPack, room)
     if tx then
         if tz < 0 and H.Brain then H.Brain.count("finished its walk in a basement, unseen") end
     else
+        local t0 = getTimestampMs()
         tx, ty, tz, def, roomName, sq, provider = H.Nests.roomSpot(zombie:getX(), zombie:getY(), ok, zombie:getZ(), mayPack)
+        H.Perf.addInside("room search", t0)
     end
     if not tx then return false, ty end
+    local movedAt = getTimestampMs()
     local fromX, fromY, fromZ = zombie:getX(), zombie:getY(), math.floor(zombie:getZ())
     local listed = teleport(zombie, sq)
     -- a provided nest may be outdoors: Brain must not move the zombie "into a building" from there
@@ -865,6 +868,7 @@ function Zombies.placeInNest(zombie, why, ok, mayPack, room)
     end
     if Zombies.homing[zombie] then Zombies.story(zombie, "moved into room '" .. tostring(roomName) .. "' (" .. why .. ")") end
     Zombies.sleep(zombie, "placed in a nest (" .. why .. ")")
+    H.Perf.addInside("move and sleep", movedAt)
     return true
 end
 

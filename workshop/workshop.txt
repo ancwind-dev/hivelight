@@ -58,4 +58,4 @@ description=Please attach the log: [b]Zomboid/mod_storage/hivelight/Hivelight_sp
 description=
 description=[i]По-русски: днём зомби спят в зданиях, ночью выходят на улицы. Все настройки мода переведены на русский.[/i]
 tags=Build 42;Hardmode;Realistic
-visibility=private
+visibility=unlisted

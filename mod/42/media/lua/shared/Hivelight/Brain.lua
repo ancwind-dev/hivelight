@@ -186,19 +186,24 @@ local bornAt = setmetatable({}, { __mode = "k" })
 -- frames; Brain moves one that appeared in sight 1-5 ticks later, so it was seen and gone. By day a zombie
 -- the game makes is kept transparent (alpha set to 0 in OnTick, which runs after IsoWorld.update and before
 -- the frame is drawn) until its first think: then one that stays fades in as usual, one that goes is never
--- drawn. HIDE_MAX_MS at most, in case nothing reaches it.
+-- drawn. HIDE_MAX_MS at most, in case nothing reaches it. One queued for the reserve stays hidden until it
+-- is gone, HIDE_LEAVING_MS at most (test 104, the Louisville gate at 90 km/h: ~600 in the queue for up to
+-- 3 s, 939 were shown after the first second and then vanished).
 local hiddenAt = setmetatable({}, { __mode = "k" })
 local unstackAt = setmetatable({}, { __mode = "k" })     -- next shared-tile check of a sleeper (Zombies.unstack)
 Brain.UNSTACK_RETRY_MS = 30000
 Brain.HIDE_MAX_MS = 1000
+Brain.HIDE_LEAVING_MS = 15000
 Brain.hiddenNow = 0
+function Brain.isHidden(zombie) return hiddenAt[zombie] ~= nil end
 local function keepHidden(now)
     local n = 0
     for z, t in pairs(hiddenAt) do
         -- never an invisible zombie going for someone
-        if now - t > Brain.HIDE_MAX_MS or z:isDead() or not z:getCurrentSquare() or z:getTarget() then
+        local late = now - t > (H.Hibernate.gone[z] and Brain.HIDE_LEAVING_MS or Brain.HIDE_MAX_MS)
+        if late or z:isDead() or not z:getCurrentSquare() or z:getTarget() then
             hiddenAt[z] = nil
-            if now - t > Brain.HIDE_MAX_MS then count("hidden when created: nothing decided in time, shown") end
+            if late then count("hidden when created: nothing decided in time, shown") end
         else
             pcall(function() z:setAlphaAndTarget(0) end)
             n = n + 1
@@ -707,8 +712,9 @@ function Brain.think(zombie, phase)
         bornAt[zombie] = now
     end
     Brain.thinkOne(zombie, d, phase, now)
-    -- decided: one that stays is shown (fades in); one leaving the world stays hidden until it is gone
-    if hiddenAt[zombie] and not H.Hibernate.gone[zombie] then hiddenAt[zombie] = nil end
+    -- decided: one that stays is shown (fades in); one leaving the world stays hidden until it is gone, one
+    -- in sight that got no move this tick (urgentPush) until the next
+    if hiddenAt[zombie] and not H.Hibernate.gone[zombie] and not urgentSet[zombie] then hiddenAt[zombie] = nil end
     seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
 end
 

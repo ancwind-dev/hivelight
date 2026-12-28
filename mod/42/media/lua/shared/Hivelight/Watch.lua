@@ -102,6 +102,8 @@ local function census()
                 local b = d2 <= STREET_RADIUS * STREET_RADIUS and 1 or 2
                 local kind
                 if z:getTarget() then kind = "chasing"
+                elseif H.Hibernate and H.Hibernate.gone[z] then kind = "leaving for the reserve"
+                    .. (H.Brain and H.Brain.isHidden(z) and ", hidden" or ", VISIBLE")
                 elseif z:isUseless() then
                     -- test 37: hundreds were "not ours yet", in fact waiting for a room (d.waitAsleep)
                     -- beyond STREET_RADIUS (35, H.SIGHT.FAR) a square always counts as hidden; asking only

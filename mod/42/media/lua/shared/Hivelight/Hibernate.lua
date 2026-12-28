@@ -38,6 +38,8 @@ local Hibernate = {
 }
 H.Hibernate = Hibernate
 
+Hibernate.NEARER_MS = 250   -- the far queue is looked through this often for those a player came close to
+local nearerAt = 0
 local queue = {}            -- { zombie, why } to take out at the end of Brain's tick (not while it walks the list)
 local nearQueue = {}        -- the same, near a player: taken out first
 -- zombies taken out (or queued). Not in modData: the game reuses zombie objects, a reused one would carry
@@ -92,6 +94,7 @@ function Hibernate.record(zombie)
 end
 
 local function takeOut(zombie, why)
+    if not Hibernate.gone[zombie] then return end     -- the game made a new zombie of it meanwhile: Brain decides anew
     if zombie:isDead() or not zombie:getCurrentSquare() then return end   -- died or unloaded meanwhile
     if zombie:getTarget() then
         -- woke up and went after someone while it waited in the queue: it stays
@@ -136,6 +139,15 @@ end
 function Hibernate.flush()
     if #queue == 0 and #nearQueue == 0 then return end
     local start = getTimestampMs()
+    if #queue > 0 and start - nearerAt >= Hibernate.NEARER_MS then
+        nearerAt = start
+        local rest = {}
+        for _, q in ipairs(queue) do
+            local to = H.nearestPlayerDist(q.zombie:getX(), q.zombie:getY()) < H.SIGHT.FAR and nearQueue or rest
+            to[#to + 1] = q
+        end
+        queue = rest
+    end
     nearQueue = drain(nearQueue, start, Hibernate.FLUSH_NEAR_BUDGET_MS)
     -- the rest: at least one a tick, as before
     queue = drain(queue, getTimestampMs(), Hibernate.FLUSH_BUDGET_MS)

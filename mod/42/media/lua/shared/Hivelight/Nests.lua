@@ -642,13 +642,17 @@ local function stackable(sq)
     return true
 end
 
+-- A room with no loaded square in the first UNLOADED_LOOKS picks counts as not loaded (tried again in
+-- UNLOADED_ROOM_MS). Test 104: near big buildings not loaded yet one search asked for thousands of squares, 14-30 ms.
+Nests.UNLOADED_LOOKS = 4
 local function freeSquareIn(room, stack)
     local rects = room:getRects()
     local n = rects and rects:size() or 0
     if n == 0 then return nil, "unloaded" end
     local cell, z = getCell(), room:getZ()
     local loaded = false
-    for _ = 1, 16 do
+    for i = 1, 16 do
+        if i > Nests.UNLOADED_LOOKS and not loaded then break end
         local r = rects:get(ZombRand(n))
         local sq = cell:getGridSquare(r:getX() + ZombRand(math.max(1, r:getW())), r:getY() + ZombRand(math.max(1, r:getH())), z)
         if sq then

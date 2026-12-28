@@ -1,7 +1,7 @@
 # Hivelight
 
 Zombies sleep in their nests during the day and come out onto the streets at night.
-For **Project Zomboid Build 42** (42.22+). Tested in singleplayer; the code is written for multiplayer but not tested there yet. Pure Lua, no Java.
+For **Project Zomboid Build 42** (42.23+). Tested in singleplayer; the code is written for multiplayer but not tested there yet. Pure Lua, no Java.
 
 Status: preparing the first Workshop release, see [docs/PLAN.md](docs/PLAN.md) and [docs/RELEASE.md](docs/RELEASE.md).
 
@@ -17,7 +17,7 @@ mod/                      the mod folder as the game sees it (copied by deploy.p
   42/media/lua/shared/Translate/   EN, RU
   common/                 required by the 42 layout, empty
 docs/                     plan, architecture, how to write compatibility modules
-workshop/                 workshop.txt (Workshop page text) and preview.png
+workshop/                 workshop.txt (Workshop page, English), description_ru.txt (Russian page text, pasted on Steam by hand), preview.png
 tools/LuaCheck.java       Lua check with the game's own compiler: syntax + unknown globals (run by deploy.ps1)
 tools/lua-globals.txt     globals the mod may use; anything else fails the check
 tools/make_art.py         placeholder poster, icon and Workshop preview (Python + Pillow)

@@ -10,6 +10,10 @@
     the same mod id conflict. Each mode therefore removes the other copy.
     A dedicated server started on this PC from the same Windows user reads the same Zomboid\mods folder.
 
+    The staged copy has no test checklist (Panel.CHECKS in DebugPanel.lua): it is for the author's tests only.
+    The game writes id=<number> into the staged workshop.txt at the first upload. Both modes first copy that
+    line into workshop\workshop.txt here: without it the next upload would make a second Workshop item.
+
     PZ_USER_DIR overrides the Zomboid user folder (default: %USERPROFILE%\Zomboid).
 #>
 param([switch]$Workshop)
@@ -43,10 +47,38 @@ if ($java -and (Test-Path -LiteralPath $pzJar)) {
 
 $local = Join-Path $userDir "mods\$modId"
 $wsItem = Join-Path $userDir "Workshop\$modId"
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+
+# keep the Workshop id the game wrote at the first upload
+$wsTxt = Join-Path $root 'workshop\workshop.txt'
+$stagedTxt = Join-Path $wsItem 'workshop.txt'
+if (Test-Path -LiteralPath $stagedTxt) {
+    $id = [regex]::Match([IO.File]::ReadAllText($stagedTxt, $utf8), '(?m)^id=(\d+)').Groups[1].Value
+    $text = [IO.File]::ReadAllText($wsTxt, $utf8)
+    if ($id -and $text -notmatch '(?m)^id=\d') {
+        [IO.File]::WriteAllText($wsTxt, ([regex]'(?m)^version=1(\r?\n)').Replace($text, "version=1`$1id=$id`$1", 1), $utf8)
+        Write-Host "Workshop id $id copied into $wsTxt"
+    }
+}
+
+# Steam takes at most 8000 bytes of description (k_cchPublishedDocumentDescriptionMax); a Cyrillic letter is
+# 2 bytes, and the game adds the Workshop and mod ids at the end
+if ($Workshop) {
+    $lines = [IO.File]::ReadAllLines($wsTxt, $utf8) | Where-Object { $_.StartsWith('description=') } | ForEach-Object { $_.Substring(12) }
+    $bytes = $utf8.GetByteCount($lines -join "`n")
+    if ($bytes -gt 7900) { throw "The description in workshop.txt is $bytes bytes, Steam takes 8000 with the ids the game adds" }
+    Write-Host "Description: $bytes bytes of 8000"
+}
 
 if ($Workshop) {
     if (Test-Path -LiteralPath $local) { Remove-Item -Recurse -Force -LiteralPath $local; Write-Host "Removed local copy $local" }
-    Mirror $src (Join-Path $wsItem "Contents\mods\$modId")
+    $staged = Join-Path $wsItem "Contents\mods\$modId"
+    Mirror $src $staged
+    $panel = Join-Path $staged '42\media\lua\client\Hivelight\DebugPanel.lua'
+    $lua = [IO.File]::ReadAllText($panel, $utf8)
+    $checks = [regex]'(?m)^    CHECKS = \{[^}\r\n]*\},'
+    if ($checks.Matches($lua).Count -ne 1) { throw 'CHECKS not found in DebugPanel.lua, the checklist would be uploaded' }
+    [IO.File]::WriteAllText($panel, $checks.Replace($lua, '    CHECKS = {},'), $utf8)
     foreach ($f in @('workshop.txt', 'preview.png')) {
         $file = Join-Path $root "workshop\$f"
         if (Test-Path -LiteralPath $file) { Copy-Item -Force -LiteralPath $file -Destination $wsItem }

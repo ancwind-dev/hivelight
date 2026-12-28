@@ -20,7 +20,7 @@ Hivelight = Hivelight or {}
 local H = Hivelight
 
 H.MOD_ID = "Hivelight"
-H.VERSION = "0.9.4"
+H.VERSION = "0.9.5"
 
 -- Sides. In singleplayer isClient() and isServer() are both false and this one Lua state is both sides.
 -- MP clients also load media/lua/server, so server files must check H.isAuthority() themselves.

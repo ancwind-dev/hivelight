@@ -141,6 +141,7 @@
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
     "IGUI_Hivelight_Check_105gate": "1. By day drive fast through the checkpoint on the way into Louisville again (12509,4200). Nobody should appear on the road for a second or two and vanish.",
-    "IGUI_Hivelight_Check_105dawn": "2. In the morning, at about 06:45, walk or drive to a place you have not been to that day. Nobody should sleep on the street; wanderers may be there.",
-    "IGUI_Hivelight_Check_105week": "3. Play on as usual, without cheats. Now and then look at the row Oddities on the tab State."
+    "IGUI_Hivelight_Check_105city": "2. Then drive on through the city, also at 90-100 km/h. Nobody should stand asleep in the street.",
+    "IGUI_Hivelight_Check_105dawn": "3. In the morning, at about 06:45, walk or drive to a place you have not been to that day. Nobody should sleep on the street; wanderers may be there.",
+    "IGUI_Hivelight_Check_105week": "4. Play on as usual, without cheats. Now and then look at the row Oddities on the tab State."
 }

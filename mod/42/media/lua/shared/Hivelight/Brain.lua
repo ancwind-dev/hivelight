@@ -313,6 +313,18 @@ local function urgentPush(zombie)
     urgent[#urgent + 1] = zombie
 end
 
+-- A newcomer outdoors that got no move this tick, unseen: back among the newcomers (nearest first), hidden
+-- meanwhile. Test 104, Louisville at 100 km/h with 900 loaded: looked at once, the tick's time just over, it
+-- was no newcomer any more and waited 1-5 s for the regular round; the car came close, ~50 stood asleep there.
+local born = {}                                         -- newcomers, see onZombieCreate
+local againSet = setmetatable({}, { __mode = "k" })
+local function againPush(zombie, now)
+    if againSet[zombie] or not bornAt[zombie] or now - bornAt[zombie] > Brain.JUST_LOADED_DRIVER_MS then return end
+    againSet[zombie] = true
+    born[#born + 1] = zombie
+    count("newcomer, no move left this tick: again next tick")
+end
+
 local function placeOrWait(zombie, d, now, why)
     if d.placeRetryAt and now < d.placeRetryAt then return true end
     if standUpFirst(zombie, d, now) then return true end
@@ -325,6 +337,8 @@ local function placeOrWait(zombie, d, now, why)
             if not justAppearedNear(zombie) then bornAt[zombie] = now end
             if not urgentSet[zombie] then count("in sight, no move left this tick: first next tick") end
             urgentPush(zombie)
+        elseif not Zombies.isIndoors(zombie) then
+            againPush(zombie, now)
         end
         return true
     end
@@ -713,8 +727,10 @@ function Brain.think(zombie, phase)
     end
     Brain.thinkOne(zombie, d, phase, now)
     -- decided: one that stays is shown (fades in); one leaving the world stays hidden until it is gone, one
-    -- in sight that got no move this tick (urgentPush) until the next
-    if hiddenAt[zombie] and not H.Hibernate.gone[zombie] and not urgentSet[zombie] then hiddenAt[zombie] = nil end
+    -- that got no move this tick (urgentPush, againPush) until the next
+    if hiddenAt[zombie] and not H.Hibernate.gone[zombie] and not urgentSet[zombie] and not againSet[zombie] then
+        hiddenAt[zombie] = nil
+    end
     seenX[zombie], seenY[zombie] = zombie:getX(), zombie:getY()
 end
 
@@ -874,16 +890,18 @@ local freshQueue, freshAt, freshN, freshScanAt = nil, 1, 0, 0
 -- the whole queue was sorted again every tick, the sort took the tick's budget, one zombie a tick was
 -- handled, the queue grew and the sort took longer: up to 3.7 s a tick, 2-10 frames a second.
 -- Distances are taken once, when a newcomer joins (at most BORN_INTAKE a tick).
-local born = {}
 Brain.BORN_BUCKET_TILES = 2
 Brain.BORN_BUCKETS = 50         -- the last one takes everything farther (100 tiles and more)
 Brain.BORN_INTAKE = 300
-local bornQ, bornHead = {}, {}
+-- bornLast: the last index in use. Not #q: with the head taken out it counts from the front and gives a place
+-- before the head (0.9.3 and before), the newcomer put there was skipped and waited for the regular round.
+local bornQ, bornHead, bornLast = {}, {}, {}
 local bornPending, bornMin = 0, 1
-for b = 1, Brain.BORN_BUCKETS do bornQ[b], bornHead[b] = {}, 1 end
+for b = 1, Brain.BORN_BUCKETS do bornQ[b], bornHead[b], bornLast[b] = {}, 1, 0 end
 local function bornClear()
-    for b = 1, Brain.BORN_BUCKETS do bornQ[b], bornHead[b] = {}, 1 end
+    for b = 1, Brain.BORN_BUCKETS do bornQ[b], bornHead[b], bornLast[b] = {}, 1, 0 end
     bornPending, bornMin = 0, 1
+    againSet = setmetatable({}, { __mode = "k" })
 end
 local function bornIntake()
     local n = #born
@@ -894,8 +912,8 @@ local function bornIntake()
         local z = born[i]
         local dist = H.nearestPlayerDist(z:getX(), z:getY())
         local b = math.min(nb, math.floor(dist / w) + 1)
-        local q = bornQ[b]
-        q[#q + 1] = z
+        bornLast[b] = bornLast[b] + 1
+        bornQ[b][bornLast[b]] = z
         if b < bornMin then bornMin = b end
     end
     bornPending = bornPending + take
@@ -916,9 +934,10 @@ local function bornNext()
             q[h] = nil
             bornHead[bornMin] = h + 1
             bornPending = bornPending - 1
+            againSet[z] = nil
             return z
         end
-        bornQ[bornMin], bornHead[bornMin] = {}, 1
+        bornQ[bornMin], bornHead[bornMin], bornLast[bornMin] = {}, 1, 0
         bornMin = bornMin + 1
     end
     bornPending = 0
@@ -932,6 +951,7 @@ local function onZombieCreate(zombie)
     H.Hibernate.gone[zombie] = nil
     Zombies.forget(zombie)
     seenX[zombie], seenY[zombie] = nil, nil
+    againSet[zombie] = nil
     bornAt[zombie] = getTimestampMs()
     born[#born + 1] = zombie
     if not isServer() then

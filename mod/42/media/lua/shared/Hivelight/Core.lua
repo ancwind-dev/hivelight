@@ -439,7 +439,7 @@ end
 -- Perf: real time each part of Hivelight takes, for the summary line (test 14: the author saw the FPS
 -- drop and we could not tell how much of it was us). Millisecond clock: a single call reads 0 or 1 ms,
 -- but the sum over thousands of calls is right on average.
-local Perf = { parts = {}, inside = {}, ticks = 0, since = getTimestampMs() }
+local Perf = { parts = {}, inside = {}, ticks = 0, since = getTimestampMs(), spent = 0 }   -- spent: ms since the start, all parts
 H.Perf = Perf
 function Perf.add(name, t0)
     local dt = getTimestampMs() - t0
@@ -449,6 +449,7 @@ function Perf.add(name, t0)
         Perf.parts[name] = p
     end
     p.sum, p.calls = p.sum + dt, p.calls + 1
+    Perf.spent = Perf.spent + dt
     if dt > p.max then p.max = dt end
 end
 -- a share of a part counted already (what Brain's time goes to): shown, not added to the total

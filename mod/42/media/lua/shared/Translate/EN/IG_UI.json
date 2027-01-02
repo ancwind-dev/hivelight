@@ -140,8 +140,8 @@
     "IGUI_Hivelight_MapRefillOff": "Refill is off in the sandbox",
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
-    "IGUI_Hivelight_Check_107ride": "1. New world with Aftermath. By day drive down the main street of Muldraugh from (10600,9500) to the police station (10637,10429), 60-90 km/h. Watch for jerks. Nobody should stand asleep in the street.",
-    "IGUI_Hivelight_Check_107school": "2. By day go into the Rosewood school (near 8336,11584) and look at the big halls. No zombie should stand inside a camp bed.",
-    "IGUI_Hivelight_Check_107night": "3. From 21:00 to 22:00 stay by a road block or a camp in a town. Zombies should come out of the houses and not get stuck.",
-    "IGUI_Hivelight_Check_107dawn": "4. From 06:00 to 07:30 stay in a street with taped houses. Zombies should go into houses and not get stuck at fences and wrecks."
+    "IGUI_Hivelight_Check_108off": "1. Muldraugh by day. Panel, Zombies tab: untick \"Mod on\". Drive (10600,9500) - (10637,10429) there and back, 60-90 km/h.",
+    "IGUI_Hivelight_Check_108on": "2. Same place: tick \"Mod on\" again, wait 20 seconds. Drive the same way there and back at the same speed.",
+    "IGUI_Hivelight_Check_108seats": "3. By day go into the houses near (10743,10295) and (10689,10311). Sitters should be at a wall, no two zombies on one tile.",
+    "IGUI_Hivelight_Check_108night": "4. 21:00-22:00 and 06:00-07:30 stay in a town by a road block. Zombies should leave the houses, then go back in, without getting stuck."
 }

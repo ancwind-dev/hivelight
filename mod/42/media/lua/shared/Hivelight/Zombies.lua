@@ -245,6 +245,7 @@ local function sitDown(zombie, d)
         end
     end
     if already then
+        d.badSeat = not face or crowded or nil       -- Brain gets it up (Zombies.reseat)
         if face and not crowded then
             if unseen then
                 putOn(zombie, sq)
@@ -305,6 +306,24 @@ function Zombies.unstack(zombie)
     return true
 end
 
+-- A sleeper sitting away from any wall, or on another's tile (sitDown: d.badSeat): a wall square near that
+-- became free? true if it sits well now.
+function Zombies.reseat(zombie, d)
+    local ok = pcall(sitDown, zombie, d)
+    return ok and not d.badSeat
+end
+
+-- Loaded asleep and sitting: nobody has looked where it sits yet (sitDown was not called for it).
+function Zombies.checkSeat(zombie, d)
+    if Zombies.isSitting(zombie) and not facingFor(zombie:getCurrentSquare()) then d.badSeat = true end
+end
+
+-- getting up because of a bad seat (Brain, fixSeat) is over, whatever happens to it now
+local function seatDone(d)
+    if d.seatUntil then d.standUntil = nil end
+    d.seatUntil, d.badSeat = nil, nil
+end
+
 -- why: free text for logs. Stored as data.sleepReason (the self-test reads it).
 function Zombies.sleep(zombie, why)
     local before = zombie:isUseless()
@@ -316,6 +335,7 @@ function Zombies.sleep(zombie, why)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason, d.sleptAt = "sleep", tostring(why), getTimestampMs()
     d.waitAsleep = nil
+    seatDone(d)
     -- the building it sleeps in (Refill: lured out by day and killed, it is that building's loss)
     local sq = zombie:getCurrentSquare()
     local b = sq and sq:getBuilding()
@@ -347,6 +367,7 @@ function Zombies.wake(zombie, reason, trigger)
     zombie:setUseless(false)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason = "awake", nil
+    seatDone(d)
     d.placeTries, d.placeRetryAt, d.providedNest, d.waitAsleep = nil, nil, nil, nil
     if trigger then
         d.woken, d.wokenUntil = trigger, getTimestampMs() + Zombies.WOKEN_MS
@@ -372,6 +393,7 @@ function Zombies.release(zombie, why)
     zombie:setUseless(false)
     local d = Zombies.data(zombie)
     d.state, d.sleepReason = "roam", nil
+    seatDone(d)
     d.woken, d.wokenUntil, d.placeTries, d.placeRetryAt, d.providedNest = nil, nil, nil, nil, nil
     d.waitAsleep = nil
     if H.Log.verbose() then H.debug("zombie", "released to roam (" .. tostring(why) .. ") | " .. H.describe(zombie)) end

@@ -482,8 +482,10 @@ function Perf.take()
         parts[#parts + 1] = string.format("%s %.2f (max %d)", name, p.sum / ticks, p.max)
     end
     table.sort(parts)
-    local text = string.format("%.0f ticks/s, Hivelight %.2f ms/tick, %.1f %% of the time: ", ticks / secs, total / ticks,
-        total / secs / 10)
+    -- switched off: the numbers to compare with (round 108, the same street driven with and without)
+    local off = H.Config and H.Config.get("Enabled") ~= true
+    local text = string.format("%.0f ticks/s, Hivelight%s %.2f ms/tick, %.1f %% of the time: ", ticks / secs,
+        off and " SWITCHED OFF" or "", total / ticks, total / secs / 10)
         .. (#parts > 0 and table.concat(parts, ", ") or "nothing")
     local inside = {}
     for name, p in pairs(Perf.inside) do

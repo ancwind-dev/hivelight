@@ -192,6 +192,9 @@ local bornAt = setmetatable({}, { __mode = "k" })
 local hiddenAt = setmetatable({}, { __mode = "k" })
 local unstackAt = setmetatable({}, { __mode = "k" })     -- next shared-tile check of a sleeper (Zombies.unstack)
 Brain.UNSTACK_RETRY_MS = 30000
+Brain.UNSTACK_MOVE_RETRY_MS = 300000    -- no other room either: full around here, not again for a while
+Brain.UNSTACK_MOVE_EVERY_MS = 500       -- a room search each: one at a time, the others ask again in a second
+local unstackMoveAt = 0
 Brain.HIDE_MAX_MS = 1000
 Brain.HIDE_LEAVING_MS = 15000
 Brain.hiddenNow = 0
@@ -292,6 +295,47 @@ local function standUpFirst(zombie, d, now)
     d.standUntil = nil
     count("sitting: did not stand up, moved sitting")
     return false
+end
+
+-- A sleeper that sits in the middle of a room (test 107: loaded sitting, moved as it was into a full
+-- bedroom with no free wall square, 34 in one game; the player saw one). Unseen, it gets up and sleeps
+-- standing. Only "alerted" gets a sitting zombie up, and that needs the sleep flag off for GETUP_MS.
+-- true = getting up, nothing else to decide about it now.
+local function fixSeat(zombie, d, now)
+    local up = d.seatUntil
+    if not up and d.standUntil then return false end        -- standing up to be moved anyway
+    if zombie:getTarget() then
+        d.badSeat, d.seatUntil = nil, nil
+        if up then d.standUntil = nil end                   -- awake and after someone: thinkOne wakes it
+        return false
+    end
+    local done = not Zombies.isSitting(zombie)
+    local seen = not H.unwatched(zombie:getCurrentSquare())
+    if up then
+        if not done and not seen and now < up then return true end
+        d.seatUntil, d.standUntil = nil, nil
+        zombie:setUseless(true)
+        Zombies.stopMoving(zombie)
+        -- came into sight half way: again later, unseen
+        if done or not seen then d.badSeat = nil end
+        count(done and "sat away from a wall: stands now" or seen and "sat away from a wall: came into sight, later"
+            or "sat away from a wall: would not get up")
+        return false
+    end
+    if done then
+        d.badSeat = nil
+        return false
+    end
+    if seen or driverNear(zombie) then return false end
+    if Zombies.reseat(zombie, d) then
+        count("sat away from a wall: to a wall now")
+        return false
+    end
+    d.seatUntil = now + Zombies.GETUP_MS
+    d.standUntil = d.seatUntil                              -- the flag is off on purpose
+    zombie:setUseless(false)
+    zombie:setTurnAlertedValues(math.floor(zombie:getX()) + 1, math.floor(zombie:getY()))
+    return true
 end
 
 -- Daytime, outdoors, nobody sees it: into a nest now. No free room: it sleeps where it stands and is
@@ -744,6 +788,7 @@ function Brain.thinkOne(zombie, d, phase, now)
         if indoors(zombie) then
             d.state, d.sleepReason, d.sleptAt = "sleep", "adopted: asleep indoors when loaded", now
             count("adopted asleep indoors")
+            Zombies.checkSeat(zombie, d)
         else
             d.streetKey = dayKey()
             count("adopted asleep outdoors")
@@ -758,9 +803,26 @@ function Brain.thinkOne(zombie, d, phase, now)
         local list = sq and sq:getBuilding() and sq:getMovingObjects()
         if list and list:size() > 1 then
             unstackAt[zombie] = now + Brain.UNSTACK_RETRY_MS
-            if Zombies.unstack(zombie) then count("asleep: stepped off a shared tile (found on one)") end
+            if Zombies.unstack(zombie) then
+                count("asleep: stepped off a shared tile (found on one)")
+            elseif not H.unwatched(sq) or driverNear(zombie) then
+                -- in sight, or a car near: at the usual retry
+            elseif now < unstackMoveAt or not canPlace() then
+                unstackAt[zombie] = now + 1000
+            else
+                -- no free tile in this room (test 107: 8 sleepers in a 14-tile room, one pair shared a tile for
+                -- half an hour): another room. Never packed, it would share a tile again.
+                unstackMoveAt = now + Brain.UNSTACK_MOVE_EVERY_MS
+                if Zombies.placeInNest(zombie, "shared a tile, its room is full", H.unwatched, false) then
+                    count("asleep: shared a tile in a full room, to another room")
+                else
+                    unstackAt[zombie] = now + Brain.UNSTACK_MOVE_RETRY_MS
+                    count("asleep: shares a tile, no free room near")
+                end
+            end
         end
     end
+    if d.badSeat and (d.state == "sleep") and fixSeat(zombie, d, now) then return end
     -- Our sleeper, but the flag is off and we did not do it (standUpFirst clears it on purpose): another
     -- mod cleared it (Project A-Life: a zombie that notices an NPC is woken to attack it). Without this it
     -- stayed "sleep" in our data, awake, and never went back to a nest that day. If it chases or walks

@@ -296,6 +296,56 @@ function Zombies.spreadOut(zombie)
     return false
 end
 
+-- In sight nobody is moved, so a zombie about to sleep on a tile where another sleeps walks to a free one of
+-- the same room first. Test 109, the Muldraugh police station at dawn: 103 night roamers had walked in, fell
+-- asleep where they stood in one second in front of the player, 24 of them on a tile with another.
+Zombies.SPOT_TILES = 5
+Zombies.SPOT_MAX = 3            -- this many tiles one after another, then it sleeps where it is
+Zombies.SPOT_HOLD_MS = 6000     -- a tile somebody walks to is not offered to the next one
+local heldTiles, heldSwept = {}, 0
+
+local function sharesWithSleeper(zombie)
+    local sq = zombie:getCurrentSquare()
+    local list = sq and sq:getMovingObjects()
+    if not list or list:size() < 2 then return false end
+    for i = 0, list:size() - 1 do
+        local o = list:get(i)
+        if o ~= zombie and instanceof(o, "IsoZombie") and o:isUseless() and not o:isDead() then return true end
+    end
+    return false
+end
+
+-- a leg (Nests.planFor) to that free tile, nil if it may sleep where it is or there is none
+local function freeTileLeg(zombie)
+    local sq = zombie:getCurrentSquare()
+    if not sq or not sq:getBuilding() or not sharesWithSleeper(zombie) or H.unwatched(sq) then return nil end
+    local now = getTimestampMs()
+    if now - heldSwept >= 10000 then
+        heldSwept = now
+        local keep = {}
+        for key, till in pairs(heldTiles) do if till > now then keep[key] = till end end
+        heldTiles = keep
+    end
+    local room, building, cell = sq:getRoom(), sq:getBuilding(), getCell()
+    for r = 1, Zombies.SPOT_TILES do
+        for dx = -r, r do
+            for dy = -r, r do
+                if math.abs(dx) == r or math.abs(dy) == r then
+                    local x, y, z = sq:getX() + dx, sq:getY() + dy, sq:getZ()
+                    local key = x .. "," .. y .. "," .. z
+                    local n = (heldTiles[key] or 0) <= now and cell:getGridSquare(x, y, z)
+                    if n and n:getRoom() == room and n:getBuilding() == building and H.emptySquare(n) and not H.openSky(n)
+                        and (r > 1 or not sq:isBlockedTo(n)) then
+                        heldTiles[key] = now + Zombies.SPOT_HOLD_MS
+                        return { x = x, y = y, z = z, label = "a free tile", inside = true, spot = true }
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
 -- A sleeper on a tile another zombie holds (test 71: 20 pairs by morning). Not from our placing: a
 -- zombie saved asleep there comes back with its chunk a few ticks after the chunk loads, and by then
 -- Nests could have put another one on the square that looked empty; some were saved stacked earlier.
@@ -493,6 +543,8 @@ end
 local function atLegEnd(zombie, leg, dist)
     if math.floor(zombie:getZ()) ~= leg.z then return false end
     if leg.approach then return math.floor(zombie:getX()) == leg.x and math.floor(zombie:getY()) == leg.y end
+    -- (nor asleep on it with someone in its eyes: that is a chase, see updateHoming)
+    if leg.spot and (zombie:getTarget() or sharesWithSleeper(zombie)) then return false end
     return dist <= Zombies.ARRIVE_DIST and (not leg.inside or Zombies.isIndoors(zombie))
         and (not leg.outside or not Zombies.isIndoors(zombie))
 end
@@ -533,6 +585,30 @@ function Zombies.walkPlan(zombie, plan, why)
     startLeg(zombie, h, why)
 end
 
+-- Awake indoors and about to sleep where it is (Brain): true if it walks to a free tile first.
+function Zombies.stepAside(zombie)
+    if zombie:isUseless() or Zombies.isSitting(zombie) then return false end
+    local leg = freeTileLeg(zombie)
+    if not leg then return false end
+    Zombies.walkPlan(zombie, { kind = "nest", def = zombie:getCurrentSquare():getBuilding():getDef(), legs = { leg } },
+        "its tile is taken")
+    local h = Zombies.homing[zombie]
+    if h then h.spots = 1 end
+    return true
+end
+
+-- On a walk, where it would fall asleep now: the same. true if it walks on.
+local function spotNext(zombie, h)
+    if h.plan.kind == "exit" or (h.spots or 0) >= Zombies.SPOT_MAX then return false end
+    local leg = freeTileLeg(zombie)
+    if not leg then return false end
+    h.spots = (h.spots or 0) + 1
+    h.plan.legs[#h.plan.legs + 1] = leg
+    if H.Brain then H.Brain.count("its tile is taken: walks to a free one") end
+    nextLeg(zombie, h, "its tile is taken", #h.plan.legs)
+    return true
+end
+
 local function giveUp(zombie, h, reason)
     local secs = (getTimestampMs() - h.startedAt) / 1000
     H.info("homing", H.zid(zombie) .. string.format(" GAVE UP (%s) after %.0f s: %s", h.plan.kind, secs, reason))
@@ -567,6 +643,10 @@ local function legFailed(zombie, h, reason, thumped)
     H.info("homing", H.zid(zombie) .. " leg " .. h.leg .. " " .. leg.label .. " FAILED: " .. reason .. " | " .. H.describe(zombie))
     Zombies.story(zombie, "leg " .. h.leg .. " FAILED: " .. reason)
     if H.Brain then H.Brain.count("walk leg failed") end
+    if leg.spot then
+        if not spotNext(zombie, h) then Zombies.sleep(zombie, "arrived: no way to a free tile") end
+        return
+    end
     local progress = math.sqrt((zombie:getX() - h.startX) ^ 2 + (zombie:getY() - h.startY) ^ 2)
     local entering = h.plan.kind == "nest" or h.plan.kind == "breakin"
     if entering and h.leg > 1 and Zombies.isIndoors(zombie) then
@@ -717,6 +797,9 @@ local function updateHoming()
                     H.hidden(zombie:getCurrentSquare()) and "out of sight" or "at once (fast-forward)", (now - h.startedAt) / 1000)
                 if h.plan.kind == "exit" then
                     finished = Zombies.placeOutside(zombie, why, H.unwatched)
+                elseif leg.spot then
+                    Zombies.sleep(zombie, "arrived: nest, unseen")      -- steps off a shared tile by itself now
+                    finished = true
                 else
                     finished = Zombies.placeInNest(zombie, why, H.unwatched, nil, h.plan.room)
                 end
@@ -751,7 +834,7 @@ local function updateHoming()
                     H.info("homing", H.zid(zombie) .. string.format(" ARRIVED (%s) after %.0f s", h.plan.kind, secs))
                     if h.plan.kind == "exit" then
                         Zombies.release(zombie, "arrived outside")
-                    else
+                    elseif not spotNext(zombie, h) then
                         if h.plan.room and h.plan.room:getZ() < 0 and H.Brain then H.Brain.count("walked down to a basement") end
                         Zombies.sleep(zombie, "arrived: " .. h.plan.kind)
                     end
@@ -824,8 +907,10 @@ local function updateHoming()
                 local reason = (not hasGoal) and "path goal lost" or ("stuck " .. h.stuck .. " s")
                 if entering and leg.inside and not leg.entrance and Zombies.isIndoors(zombie) then
                     -- inside the nest already, only the room tile is not reachable: sleep here
-                    roomMissed(h)
-                    Zombies.sleep(zombie, "arrived: inside, stopped on the way to the room (" .. reason .. ")")
+                    if not leg.spot then roomMissed(h) end
+                    if not spotNext(zombie, h) then
+                        Zombies.sleep(zombie, "arrived: inside, stopped on the way to the room (" .. reason .. ")")
+                    end
                 elseif h.retries < Zombies.MAX_RETRIES then
                     h.retries = h.retries + 1
                     -- stuck: most likely in front of a closed window or door the path goes through

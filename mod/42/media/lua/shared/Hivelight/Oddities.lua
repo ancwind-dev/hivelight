@@ -100,7 +100,8 @@ local function look()
                 local first = sleepers[tile]
                 if first then
                     found["double:" .. tile] = { kind = "double", x = x, y = y, text = function()
-                        return "two sleepers on one tile, " .. H.zid(first) .. " and " .. H.describe(z)
+                        return string.format("two sleepers on one tile, %.1f apart, ", math.sqrt((first:getX() - x) ^ 2 + (first:getY() - y) ^ 2))
+                            .. H.zid(first) .. " and " .. H.describe(z)
                     end }
                 else
                     sleepers[tile] = z

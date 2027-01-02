@@ -140,6 +140,5 @@
     "IGUI_Hivelight_MapRefillOff": "Refill is off in the sandbox",
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
-    "IGUI_Hivelight_Check_109seats": "1. Muldraugh by day. Go into the houses near (10743,10295) and (10689,10311). Sitters should be at a wall, no two zombies on one tile.",
-    "IGUI_Hivelight_Check_109dawn": "2. From 06:00 to 07:30 stay in a Muldraugh street with fences or wrecks. Zombies should go into the houses and not get stuck."
+    "IGUI_Hivelight_Check_110dawn": "1. Muldraugh, evening. Debug - Main - Teleport: X 10637, Y 10429, Z 0 (by the police station). Skip the night with fast-forward to 05:50. Then at normal speed stay there until 07:30. Zombies going to sleep should each take a tile of their own."
 }

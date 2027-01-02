@@ -634,6 +634,9 @@ local function toNest(zombie, d, phase, now)
     if properlyIndoors(zombie) then
         if Zombies.isSitting(zombie) then
             Zombies.sleep(zombie, "sitting: resting in place, indoors")
+        elseif Zombies.stepAside(zombie) then
+            count("its tile is taken: walks to a free one")
+            return
         else
             Zombies.sleep(zombie, "arrived: already inside")
         end
@@ -806,7 +809,8 @@ function Brain.thinkOne(zombie, d, phase, now)
             if Zombies.unstack(zombie) then
                 count("asleep: stepped off a shared tile (found on one)")
             elseif not H.unwatched(sq) or driverNear(zombie) then
-                -- in sight, or a car near: at the usual retry
+                -- in sight, or a car near: soon again (test 109: pairs stayed on for up to 30 s out of sight)
+                unstackAt[zombie] = now + 5000
             elseif now < unstackMoveAt or not canPlace() then
                 unstackAt[zombie] = now + 1000
             else

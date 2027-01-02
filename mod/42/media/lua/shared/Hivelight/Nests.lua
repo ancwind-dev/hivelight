@@ -120,9 +120,9 @@ function Nests.cacheText()
     local st = Nests.stats
     local bad, now = 0, getTimestampMs()
     for _, b in pairs(badRooms) do if b.untilMs > now and b.why == "blocked" then bad = bad + 1 end end
-    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d), packed at once in a full area %d, to the reserve at once from a full area %d, rooms with no way in %d, houses passed by at once %d | moved into nests %d: basements %d, rooms with no window %d (such rooms known %d)",
+    return string.format("nest cache: %d map blocks, building lists reused %d / searched %d, rooms skipped as full of obstacles %d (now %d), packed at once in a full area %d, to the reserve at once from a full area %d, rooms with no way in %d, houses passed by at once %d | moved into nests %d: basements %d, rooms with no window %d (such rooms known %d), small ones with one window %d",
         areaCount, st.listHits, st.listMisses, st.badRoomSkips, bad, st.packedFast or 0, st.fullFast or 0, st.sealed or 0, st.houseSkips or 0,
-        st.placed or 0, st.placedBelow or 0, st.placedDark or 0, st.darkRooms or 0)
+        st.placed or 0, st.placedBelow or 0, st.placedDark or 0, st.darkRooms or 0, st.placedDim or 0)
 end
 
 local function clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
@@ -746,24 +746,32 @@ function Nests.roomSealed(room)
 end
 
 -- Dark places first (the author's idea, done 2027-01-02): of the rooms of one building a zombie moved unseen
--- gets a basement first, then a room with no window to the outside, then any other. Which building it gets
+-- gets a basement first, then a room with no window to the outside, then a small one with a single window
+-- (test 111: 6 of 7 bathrooms in houses have one), then any other. Which building it gets
 -- does not change, nor do the norms. Walkers take basements first only (walkSpot): inner rooms with no window
 -- are mostly behind closed doors, where they got stuck (test 88).
 Nests.DARK_FIRST = true
 Nests.LIGHT_LOOKS = 4           -- of the PLACE_ROOMS looks in a building this many are kept for its other rooms
 Nests.DARK_SQUARES = 300        -- edge squares looked at for windows per DARK_WINDOW_MS, then "not known yet"
 Nests.DARK_WINDOW_MS = 20
-local darkRooms = setmetatable({}, { __mode = "k" })    -- RoomDef -> 2 a basement, 1 no window, 0 light, < 0: ask again at -ms
+Nests.DIM_AREA = 20             -- "small": at most this many tiles
+local darkRooms = setmetatable({}, { __mode = "k" })    -- RoomDef -> 3 a basement, 2 no window, 1 small with one window, 0 light, < 0: ask again at -ms
 local darkSpent, darkAt = 0, 0
 local darkShort = false         -- a room was left unknown because DARK_SQUARES ran out
 
--- 1 if no window, empty window frame or gap in the wall leads outside from this room (a door does not count),
--- 0 if one does, nil while some of it is not loaded.
+-- The window or window frame between two squares side by side. Exact: a corner square may have one on one side only.
+local function windowBetween(sq, nb)
+    return sq:getWindowTo(nb) or sq:getWindowFrameTo(nb) or sq:getWindowThumpableTo(nb)
+end
+
+-- 2 if no window, empty window frame or gap in the wall leads outside from this room (a door does not count),
+-- 1 if a single window does and the room is small, else 0; nil while some of it is not loaded.
 local function windowless(room)
     local rects = room:getRects()
     local n = rects and rects:size() or 0
     if n == 0 then return nil end
     local cell, z = getCell(), room:getZ()
+    local windows, most = 0, (room:getArea() or 0) <= Nests.DIM_AREA and 1 or 0
     for i = 0, n - 1 do
         local r = rects:get(i)
         local x1, y1 = r:getX(), r:getY()
@@ -776,6 +784,7 @@ local function windowless(room)
                 if not sq then return nil end
                 darkSpent = darkSpent + 1
                 local window = sq:hasWindowOrWindowFrame()      -- on its north or west edge
+                local inAir = false                             -- its window counted without knowing the side
                 for _, d in ipairs(SIDES) do
                     local nx, ny = x + d[1], y + d[2]
                     if nx < x1 or nx > x2 or ny < y1 or ny > y2 then
@@ -784,28 +793,32 @@ local function windowless(room)
                         if not nb then
                             -- thin air beside an upper floor has no square; else not loaded
                             if z == 0 or not cell:getGridSquare(nx, ny, 0) then return nil end
-                            if window and northWest then return 0 end
+                            if window and northWest and not inAir then windows, inAir = windows + 1, true end
                         elseif not nb:getRoom() then
-                            if northWest and window or not northWest and nb:hasWindowOrWindowFrame() then return 0 end
-                            if not sq:isBlockedTo(nb) and not sq:getDoorTo(nb) then return 0 end
+                            if (northWest and window or not northWest and nb:hasWindowOrWindowFrame()) and windowBetween(sq, nb) then
+                                windows = windows + 1
+                            elseif not sq:isBlockedTo(nb) and not sq:getDoorTo(nb) then
+                                return 0
+                            end
                         end
+                        if windows > most then return 0 end
                     end
                 end
             end
         end
     end
-    return 1
+    return 2 - windows
 end
 
--- 2 a basement, 1 a room with no window, 0 any other, nil: not known yet.
+-- 3 a basement, 2 a room with no window, 1 a small one with a single window, 0 any other, nil: not known yet.
 function Nests.darkness(room)
     local v = darkRooms[room]
     if v and v >= 0 then return v end
     local now = getTimestampMs()
     if v and now < -v then return nil end
     if room:getZ() < 0 then
-        darkRooms[room] = 2
-        return 2
+        darkRooms[room] = 3
+        return 3
     end
     if now - darkAt >= Nests.DARK_WINDOW_MS then darkSpent, darkAt = 0, now end
     if darkSpent >= Nests.DARK_SQUARES then
@@ -814,36 +827,39 @@ function Nests.darkness(room)
     end
     v = windowless(room)
     darkRooms[room] = v or -(now + Nests.UNLOADED_ROOM_MS)
-    if v == 1 then Nests.stats.darkRooms = (Nests.stats.darkRooms or 0) + 1 end
+    if v == 2 then Nests.stats.darkRooms = (Nests.stats.darkRooms or 0) + 1 end
     return v
 end
 
--- The same rooms in the same order, but basements first, then those with no window. Field dark: how many of both.
+-- The same rooms in the same order, but the darkest first (Nests.darkness). Field dark: how many are not light.
 local function darkFirst(order)
     if not Nests.DARK_FIRST then return order end
-    local below, dark, rest = {}, {}, {}
+    local by = { [0] = {}, {}, {}, {} }
     for _, room in ipairs(order) do
-        local v = Nests.darkness(room)
-        local to = v == 2 and below or v == 1 and dark or rest
-        to[#to + 1] = room
+        local list = by[Nests.darkness(room) or 0]
+        list[#list + 1] = room
     end
-    for _, room in ipairs(dark) do below[#below + 1] = room end
-    local n = #below
-    for _, room in ipairs(rest) do below[#below + 1] = room end
-    below.dark = n
-    return below
+    local out = {}
+    for v = 3, 0, -1 do
+        if v == 0 then out.dark = #out end
+        for _, room in ipairs(by[v]) do out[#out + 1] = room end
+    end
+    return out
 end
 
 -- Counts a zombie moved into this room; what to add to the room's name in the log.
 local function notePlaced(room)
     local st, v = Nests.stats, Nests.darkness(room)
     st.placed = (st.placed or 0) + 1
-    if v == 2 then
+    if v == 3 then
         st.placedBelow = (st.placedBelow or 0) + 1
         return " (basement)"
-    elseif v == 1 then
+    elseif v == 2 then
         st.placedDark = (st.placedDark or 0) + 1
         return " (no windows)"
+    elseif v == 1 then
+        st.placedDim = (st.placedDim or 0) + 1
+        return " (one window)"
     end
     return ""
 end
@@ -1123,7 +1139,7 @@ local function hiveRoom(rooms, ok, now, maxLooks, dark)
         -- a room not loaded or with no way in costs no look: at the edge of the loaded area most of a
         -- prison is not loaded, the few rooms that are must be found
         if (counts[e.key] or 0) < Nests.roomCapacity(e.room) and not (bad and now < bad.untilMs)
-            and cell:getGridSquare(e.x, e.y, e.z) and (not dark or (Nests.darkness(e.room) or 0) > 0) then
+            and cell:getGridSquare(e.x, e.y, e.z) and (not dark or (Nests.darkness(e.room) or 0) >= 2) then
             local sealed = Nests.roomSealed(e.room)
             if not sealed then
                 looks = looks + 1

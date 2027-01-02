@@ -140,8 +140,6 @@
     "IGUI_Hivelight_MapRefillOff": "Refill is off in the sandbox",
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
-    "IGUI_Hivelight_Check_108off": "1. Muldraugh by day. Panel, Zombies tab: untick \"Mod on\". Drive (10600,9500) - (10637,10429) there and back, 60-90 km/h.",
-    "IGUI_Hivelight_Check_108on": "2. Same place: tick \"Mod on\" again, wait 20 seconds. Drive the same way there and back at the same speed.",
-    "IGUI_Hivelight_Check_108seats": "3. By day go into the houses near (10743,10295) and (10689,10311). Sitters should be at a wall, no two zombies on one tile.",
-    "IGUI_Hivelight_Check_108night": "4. 21:00-22:00 and 06:00-07:30 stay in a town by a road block. Zombies should leave the houses, then go back in, without getting stuck."
+    "IGUI_Hivelight_Check_109seats": "1. Muldraugh by day. Go into the houses near (10743,10295) and (10689,10311). Sitters should be at a wall, no two zombies on one tile.",
+    "IGUI_Hivelight_Check_109dawn": "2. From 06:00 to 07:30 stay in a Muldraugh street with fences or wrecks. Zombies should go into the houses and not get stuck."
 }

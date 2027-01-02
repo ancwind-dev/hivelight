@@ -140,5 +140,8 @@
     "IGUI_Hivelight_MapRefillOff": "Refill is off in the sandbox",
     "IGUI_Hivelight_MapRefillIn": "Refilled in %1 game hours at the earliest",
     "IGUI_Hivelight_MapRefillDue": "Due for refill: by day, while you are near",
-    "IGUI_Hivelight_Check_110dawn": "1. Muldraugh, evening. Debug - Main - Teleport: X 10637, Y 10429, Z 0 (by the police station). Skip the night with fast-forward to 05:50. Then at normal speed stay there until 07:30. Zombies going to sleep should each take a tile of their own."
+    "IGUI_Hivelight_Check_111police": "1. New game, Muldraugh, daytime. Debug - Main - Teleport: X 10637, Y 10429, Z 0 (by the police station). Wait there for a minute.",
+    "IGUI_Hivelight_Check_111cellar": "2. Debug - Main - Teleport: X 10650, Y 10395, Z -1 (the basement under the police station, minus one). There should be sleeping zombies.",
+    "IGUI_Hivelight_Check_111houses": "3. Go back up (X 10637, Y 10429, Z 0) and enter any 2-3 houses nearby. Sleepers should be first of all in bathrooms, closets and corridors without windows.",
+    "IGUI_Hivelight_Check_111dusk": "4. Stay nearby until 22:30, fast-forward is fine. Zombies should come out of the houses and the basement into the street."
 }
